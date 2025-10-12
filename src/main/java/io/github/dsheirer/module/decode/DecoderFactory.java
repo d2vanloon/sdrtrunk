@@ -85,10 +85,9 @@ import io.github.dsheirer.module.decode.p25.P25TrafficChannelManager;
 import io.github.dsheirer.module.decode.p25.audio.P25P1AudioModule;
 import io.github.dsheirer.module.decode.p25.audio.P25P2AudioModule;
 import io.github.dsheirer.module.decode.p25.phase1.DecodeConfigP25Phase1;
-import io.github.dsheirer.module.decode.p25.phase1.P25P1DecoderC4FM;
-import io.github.dsheirer.module.decode.p25.phase1.P25P1DecoderLSM;
 import io.github.dsheirer.module.decode.p25.phase1.P25P1DecoderState;
 import io.github.dsheirer.module.decode.p25.phase1.message.filter.P25P1MessageFilterSet;
+import io.github.dsheirer.module.decode.p25.phase1.soft.P25P1Decoder;
 import io.github.dsheirer.module.decode.p25.phase2.DecodeConfigP25Phase2;
 import io.github.dsheirer.module.decode.p25.phase2.P25P2DecoderHDQPSK;
 import io.github.dsheirer.module.decode.p25.phase2.P25P2DecoderState;
@@ -272,17 +271,18 @@ public class DecoderFactory
     {
         if(channel.getDecodeConfiguration() instanceof DecodeConfigP25Phase1 p1)
         {
-            switch(p1.getModulation())
-            {
-                case C4FM:
-                    modules.add(new P25P1DecoderC4FM());
-                    break;
-                case CQPSK:
-                    modules.add(new P25P1DecoderLSM());
-                    break;
-                default:
-                    throw new IllegalArgumentException("Unrecognized P25 Phase 1 Modulation [" + p1.getModulation() + "]");
-            }
+            modules.add(new P25P1Decoder(p1));
+//            switch(p1.getModulation())
+//            {
+//                case C4FM:
+//                    modules.add(new P25P1DecoderC4FM());
+//                    break;
+//                case CQPSK:
+//                    modules.add(new P25P1DecoderLSM());
+//                    break;
+//                default:
+//                    throw new IllegalArgumentException("Unrecognized P25 Phase 1 Modulation [" + p1.getModulation() + "]");
+//            }
         }
 
         if(channel.getChannelType() == ChannelType.STANDARD)

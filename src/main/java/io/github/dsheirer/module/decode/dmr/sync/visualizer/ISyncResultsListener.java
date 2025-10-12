@@ -39,4 +39,10 @@ public interface ISyncResultsListener
      */
     void receive(float[] symbols, float[] sync, float[] samples, float[] syncIntervals, float equalizerBalance,
                  float equalizerGain, String label, CountDownLatch release);
+
+    /**
+     * Post a symbol value to the listener
+     * @param symbol value in range +/- PI
+     */
+    void symbol(float symbol);
 }

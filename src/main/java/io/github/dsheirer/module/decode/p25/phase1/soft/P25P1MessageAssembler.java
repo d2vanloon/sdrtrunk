@@ -61,18 +61,10 @@ public class P25P1MessageAssembler implements Listener<Dibit>
         mDataUnitID = duid;
         int length = duid.getMessageLength();
 
-        //If the DUID has a trailing status bit, set the message length to 2-bits longer so that we consume the status
-        //bit.  This causes the message to have the first 2-bits of the next sync pattern to be appended to the end of
-        //the message, but that won't impact anything.
-//        if(duid.hasTrailingStatusDibit())
-//        {
-//            length += 2;
-//        }
-
         if(length < 0)
         {
-            length = 0;
             System.out.println("Negative message length [" + length + "]  duid [" + duid + "]");
+            length = 0;
         }
 
         mMessage = new CorrectedBinaryMessage(length);
@@ -99,7 +91,10 @@ public class P25P1MessageAssembler implements Listener<Dibit>
     }
 
     /**
-     * Marks this assembler for completion by either retaining the existing data unit ID when there was a valid NID
+     * Forces this assembler to complete assembly of the current message.  Attempts to identify
+     *
+     *
+     * ion by either retaining the existing data unit ID when there was a valid NID
      * decoded, or updating the data unit ID based on the quantity of dibits assembled thus far.
      * @param previous data unit ID for the message prior to the currently assembled message
      * @param next data unit ID for the message that will be assembled next
@@ -111,8 +106,7 @@ public class P25P1MessageAssembler implements Listener<Dibit>
 
         System.out.println("FORCING COMPLETION - PREV:" + previous + " CURRENT:" + mDataUnitID + " NEXT:" + next + " RECEIVED BITS:" + getMessage().currentSize() + "/" + getMessage().size() + " (" + droppedBits + ")");
 
-        //Debug ... for now
-        if(mDataUnitID == P25P1DataUnitID.PLACEHOLDER)
+        if(mDataUnitID == P25P1DataUnitID.PLACE_HOLDER)
         {
             int length = getMessage().currentSize();
 
@@ -137,9 +131,15 @@ public class P25P1MessageAssembler implements Listener<Dibit>
                         mDataUnitID = P25P1DataUnitID.LOGICAL_LINK_DATA_UNIT_1;
                     }
                     break;
+                case TRUNKING_SIGNALING_BLOCK_1:
+                    mDataUnitID = P25P1DataUnitID.TRUNKING_SIGNALING_BLOCK_1;
+                    //TODO: detect whether it's a TDU, PDU, or TSBK by length of the current message size
+                    System.out.println("FIX ME !!! I need code to force complete from PLACEHOLDER to TSBK/TDU/PDU");
+                    break;
             }
 
-            if(mDataUnitID == P25P1DataUnitID.PLACEHOLDER)
+            //If we're still PLACE_HOLDER, meaning we didn't resolve it using the next DUID, check the previous DUID
+            if(mDataUnitID == P25P1DataUnitID.PLACE_HOLDER)
             {
                 switch(previous)
                 {
@@ -165,7 +165,7 @@ public class P25P1MessageAssembler implements Listener<Dibit>
             }
         }
 
-        if(mDataUnitID == P25P1DataUnitID.PLACEHOLDER)
+        if(mDataUnitID == P25P1DataUnitID.PLACE_HOLDER)
         {
             System.out.println("** FORCING COMPLETION TO (DEFAULT) TDU - CATCH ALL");
             mDataUnitID = P25P1DataUnitID.TERMINATOR_DATA_UNIT;

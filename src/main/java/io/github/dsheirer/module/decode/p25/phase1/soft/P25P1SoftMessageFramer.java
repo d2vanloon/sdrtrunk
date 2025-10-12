@@ -55,10 +55,10 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
     private int mTrailingDibitsToSuppress = 0;
     private long mReferenceTimestamp = 0;
     private P25P1MessageAssembler mMessageAssembler;
-    private P25P1DataUnitID mPreviousDataUnitID = P25P1DataUnitID.PLACEHOLDER;
-    private P25P1DataUnitID mDetectedDataUnitID = P25P1DataUnitID.PLACEHOLDER;
+    private P25P1DataUnitID mPreviousDataUnitID = P25P1DataUnitID.PLACE_HOLDER;
+    private P25P1DataUnitID mDetectedDataUnitID = P25P1DataUnitID.PLACE_HOLDER;
     private int mDetectedNAC = 0;
-    private int mDetectedBitErrors = 0;
+    private int mDetectedSyncNidBitErrors = 0;
     private P25P1ChannelStatusProcessor mChannelStatusProcessor = new P25P1ChannelStatusProcessor();
     private PDUSequence mPDUSequence;
 
@@ -84,24 +84,35 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
             }
 
             mStatusSymbolDibitCounter = 0;
+            mDibitCounter++;
             return;
         }
 
-        mDibitCounter ++;
-
         if(mMessageAssembler != null)
         {
-            mMessageAssembler.receive(dibit);
-
+            //Important sequencing - delay checking message complete until the next non-status dibit arrives
+            //so that we can fully consume any trailing status dibit first, before dispatching the message.
             if(mMessageAssembler.isComplete())
             {
                 dispatchMessage();
+
+                //If we still have an assembler, feed it the current dibit (e.g. TSBK and PDU continuation block assembly)
+                if(mMessageAssembler != null)
+                {
+                    mMessageAssembler.receive(dibit);
+                }
+            }
+            else
+            {
+                mMessageAssembler.receive(dibit);
             }
         }
-        //Start a message assembler after ignoring 24x Sync and 32x NID dibits. Don't feed the 56th dibit to the assembler.
-        else if(mMessageAssemblyRequired && mDibitCounter == 56)
+        //Start a message assembler after ignoring 24x Sync, 32x NID, and 1x status dibits. Trigger assembler
+        // construction at dibit count 57 and feed the current dibit to the assembler.
+        else if(mMessageAssemblyRequired && mDibitCounter == 57)
         {
             mMessageAssembler = new P25P1MessageAssembler(mDetectedNAC, mDetectedDataUnitID);
+            mMessageAssembler.receive(dibit);
             mMessageAssemblyRequired = false;
         }
         else if(mDibitCounter >= 4800) //4800x (1-sec).
@@ -109,6 +120,8 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
             mDibitCounter -= 4800;
             broadcast(new SyncLossMessage(getTimestamp(), 9600, Protocol.APCO25));
         }
+
+        mDibitCounter ++;
     }
 
     /**
@@ -163,7 +176,7 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
     {
         if(mMessageAssembler != null)
         {
-            mDibitCounter -= ((mMessageAssembler.getMessage().currentSize() / 2) + 56); //SYNC + NID + Message
+            mDibitCounter -= mMessageAssembler.getDataUnitID().getElapsedDibitLength(); //SYNC + NID + Message
         }
     }
 
@@ -177,6 +190,7 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
 
         if(message != null)
         {
+            message.getMessage().incrementCorrectedBitCount(mDetectedSyncNidBitErrors);
             mMessageListener.receive(message);
         }
         else
@@ -264,6 +278,8 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
 
                 if(tsbk1 != null)
                 {
+                    //Add in the sync and nid detected bit error counts
+                    tsbk1.getMessage().incrementCorrectedBitCount(mDetectedSyncNidBitErrors);
                     mMessageListener.receive(tsbk1);
 
                     if(tsbk1.isLastBlock())
@@ -271,7 +287,12 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
                         adjustDibitCounterFromMessageAssembler();
                         mMessageAssembler = null;
                     }
-                    else //Setup to capture TSBK2
+                    else if(mMessageAssembler.getMessage().size() >= 391) //Detect forced completion
+                    {
+                        mMessageAssembler.setDataUnitID(P25P1DataUnitID.TRUNKING_SIGNALING_BLOCK_2);
+                        dispatchTSBK(); //Recursive call
+                    }
+                    else //Reconfigure the assembler to continue capturing TSBK2
                     {
                         mMessageAssembler.reconfigure(P25P1DataUnitID.TRUNKING_SIGNALING_BLOCK_2);
                     }
@@ -295,7 +316,7 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
                         adjustDibitCounterFromMessageAssembler();
                         mMessageAssembler = null;
                     }
-                    else //Setup to capture TSBK2
+                    else //Reconfigure the assembler to continue capturing TSBK3
                     {
                         mMessageAssembler.reconfigure(P25P1DataUnitID.TRUNKING_SIGNALING_BLOCK_3);
                     }
@@ -358,10 +379,7 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
                     else
                     {
                         adjustDibitCounterFromMessageAssembler();
-                        mMessageListener.receive(PDUMessageFactory.create(mPDUSequence, mMessageAssembler.getNAC(),
-                                getTimestamp()));
-                        mPDUSequence = null;
-                        mMessageAssembler = null;
+                        dispatchPDUSequence();
                     }
                 }
                 else
@@ -388,9 +406,7 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
                     if(mPDUSequence.isComplete())
                     {
                         adjustDibitCounterFromMessageAssembler();
-                        mMessageListener.receive(PDUMessageFactory.create(mPDUSequence, mMessageAssembler.getNAC(),
-                                getTimestamp()));
-                        mMessageAssembler = null;
+                        dispatchPDUSequence();
                     }
                     else
                     {
@@ -421,10 +437,7 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
                     if(mPDUSequence.isComplete())
                     {
                         adjustDibitCounterFromMessageAssembler();
-                        mMessageListener.receive(PDUMessageFactory.create(mPDUSequence, mMessageAssembler.getNAC(),
-                                getTimestamp()));
-                        mMessageAssembler = null;
-                        mPDUSequence = null;
+                        dispatchPDUSequence();
                     }
                     else
                     {
@@ -455,8 +468,7 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
                     if(mPDUSequence.isComplete())
                     {
                         adjustDibitCounterFromMessageAssembler();
-                        mMessageListener.receive(PDUMessageFactory.create(mPDUSequence, mMessageAssembler.getNAC(), getTimestamp()));
-                        mMessageAssembler = null;
+                        dispatchPDUSequence();
                     }
                     else
                     {
@@ -487,8 +499,7 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
                     if(mPDUSequence.isComplete())
                     {
                         adjustDibitCounterFromMessageAssembler();
-                        mMessageListener.receive(PDUMessageFactory.create(mPDUSequence, mMessageAssembler.getNAC(), getTimestamp()));
-                        mMessageAssembler = null;
+                        dispatchPDUSequence();
                     }
                     else
                     {
@@ -517,11 +528,7 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
                     }
 
                     adjustDibitCounterFromMessageAssembler();
-
-                    mMessageListener.receive(PDUMessageFactory.create(mPDUSequence, mMessageAssembler.getNAC(),
-                            getTimestamp()));
-                    mMessageAssembler = null;
-                    mPDUSequence = null;
+                    dispatchPDUSequence();
                 }
                 else
                 {
@@ -534,6 +541,25 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
                 mMessageAssembler = null;
                 mPDUSequence = null;
         }
+    }
+
+    /**
+     * Dispatches a completed PDU sequence
+     */
+    private void dispatchPDUSequence()
+    {
+        P25P1Message pduMessage = PDUMessageFactory.create(mPDUSequence, mMessageAssembler.getNAC(), getTimestamp());
+        if(pduMessage != null)
+        {
+            if(pduMessage.getMessage() != null)
+            {
+                pduMessage.getMessage().incrementCorrectedBitCount(mDetectedSyncNidBitErrors);
+            }
+
+            mMessageListener.receive(pduMessage);
+        }
+        mMessageAssembler = null;
+        mPDUSequence = null;
     }
 
     private void reset()
@@ -568,24 +594,32 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
      */
     public void syncDetected(int nac, P25P1DataUnitID dataUnitID, int detectedBitErrors)
     {
-        mDetectedNAC = nac;
         mDetectedDataUnitID = dataUnitID;
-        mDetectedBitErrors = detectedBitErrors;
+
+        //If the DUID is UNKNOWN, use the PLACEHOLDER and don't overwrite the previously detected NAC
+        if(mDetectedDataUnitID == P25P1DataUnitID.UNKNOWN)
+        {
+            mDetectedDataUnitID = P25P1DataUnitID.PLACE_HOLDER;
+        }
+        else
+        {
+            mDetectedNAC = nac;
+        }
+
+        mDetectedSyncNidBitErrors = detectedBitErrors;
 
         //If there is a message assembler (still) active, force it to complete
         if(mMessageAssembler != null)
         {
-            if(mMessageAssembler.getDataUnitID() == P25P1DataUnitID.PLACEHOLDER)
+            if(mMessageAssembler.isComplete())
             {
-                //Don't send dropped samples message for placeholder since we had a bad NID decode.
-                mMessageAssembler.forceCompletion(mPreviousDataUnitID, mDetectedDataUnitID);
                 dispatchMessage();
             }
             else
             {
                 int droppedBits = mMessageAssembler.forceCompletion(mPreviousDataUnitID, mDetectedDataUnitID);
-                broadcast(new DroppedSamplesMessage(getTimestamp(), droppedBits, Protocol.APCO25, 0));
                 dispatchMessage();
+                broadcast(new DroppedSamplesMessage(getTimestamp(), droppedBits, Protocol.APCO25, 0));
             }
         }
 

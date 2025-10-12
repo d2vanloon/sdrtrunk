@@ -58,6 +58,15 @@ public class SyncResultsViewer implements ISyncResultsListener
         }
     }
 
+    @Override
+    public void symbol(float symbol)
+    {
+        if(mListener != null)
+        {
+            mListener.symbol(symbol);
+        }
+    }
+
     /**
      * Initializes the viewer UI
      */
@@ -77,7 +86,7 @@ public class SyncResultsViewer implements ISyncResultsListener
             JFrame frame = new JFrame();
             frame.setTitle("Sync Results Viewer");
             frame.setContentPane(fxPanel);
-            frame.setSize(1400, 1000);
+            frame.setSize(1400, 1400);
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
             frame.setLocationRelativeTo(null);
             SwingUtils.run(() -> {

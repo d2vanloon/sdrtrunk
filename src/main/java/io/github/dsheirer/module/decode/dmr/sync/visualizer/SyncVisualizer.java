@@ -38,16 +38,22 @@ import javafx.scene.layout.VBox;
  */
 public class SyncVisualizer extends VBox implements ISyncResultsListener
 {
+    private static final int SYMBOL_CHART_SERIES_COUNT = 2000;
     private static final float SYMBOL = (float) (Math.PI / 4.0);
     private final NumberAxis mConstellationI = new NumberAxis();
     private final NumberAxis mConstellationQ = new NumberAxis();
     private final NumberAxis mSampleTiming = new NumberAxis();
     private final NumberAxis mSamplePhase = new NumberAxis(-3.5, 3.5, .5);
+    private final NumberAxis mSymbolTiming = new NumberAxis();
+    private final NumberAxis mSymbolPhase = new NumberAxis(-Math.PI, Math.PI, Math.PI / 2);
+    private final XYChart.Series<Number, Number> mSymbolSeries = new XYChart.Series<>();
+    private final XYChart.Series<Number, Number> mSymbolSeriesMarker = new XYChart.Series<>();
     private final ScatterChart<Number, Number> mConstellationChart = new ScatterChart<>(mConstellationI, mConstellationQ);
     private final LineChart<Number, Number> mSampleChart = new LineChart<>(mSampleTiming, mSamplePhase);
+    private final ScatterChart<Number, Number> mSymbolChart = new ScatterChart<>(mSymbolTiming, mSymbolPhase);
 
     private final NumberAxis mEqualizerHistoryAxis = new NumberAxis();
-    private final NumberAxis mEqualizerValueAxis = new NumberAxis(-.8, .8, .1);
+    private final NumberAxis mEqualizerValueAxis = new NumberAxis(-1.5, 1.5, .1);
     private final LineChart<Number, Number> mEqualizerChart = new LineChart<>(mEqualizerHistoryAxis, mEqualizerValueAxis);
     private int mEqualizerPointer = 0;
     private int mEqualizerHistorySize = 40;
@@ -57,6 +63,7 @@ public class SyncVisualizer extends VBox implements ISyncResultsListener
     private final Button mReleaseButton = new Button("Next Sync");
     private final Label mPatternLabel = new Label();
     private CountDownLatch mRelease;
+    private int mSymbolPointer = 0;
 
     /**
      * Constructs an instance
@@ -80,6 +87,7 @@ public class SyncVisualizer extends VBox implements ISyncResultsListener
         mConstellationChart.setPrefSize(400, 400);
         mConstellationChart.setAnimated(false);
         mSampleChart.setAnimated(false);
+        mSymbolChart.setAnimated(false);
         mEqualizerChart.setAnimated(false);
 
         mEqualizerValueAxis.setLabel("Value");
@@ -92,6 +100,7 @@ public class SyncVisualizer extends VBox implements ISyncResultsListener
         //        VBox.setVgrow(hbox, Priority.ALWAYS);
 
         VBox.setVgrow(mSampleChart, Priority.ALWAYS);
+        VBox.setVgrow(mSymbolChart, Priority.ALWAYS);
 
         HBox buttons = new HBox();
         buttons.setAlignment(Pos.BASELINE_LEFT);
@@ -99,7 +108,31 @@ public class SyncVisualizer extends VBox implements ISyncResultsListener
         buttons.getChildren().addAll(mReleaseButton, mPatternLabel);
         VBox.setVgrow(buttons, Priority.NEVER);
 
-        getChildren().addAll(buttons, hbox, mSampleChart);
+        //Load the symbol chart with symbols
+        mSymbolSeries.setName("Symbols");
+        for(int x = 0; x < SYMBOL_CHART_SERIES_COUNT; x++)
+        {
+            mSymbolSeries.getData().add(new XYChart.Data<>(x, 0));
+        }
+        mSymbolChart.getData().add(mSymbolSeries);
+        float pi_4 = (float)Math.PI / 4f;
+        mSymbolSeriesMarker.getData().add(new XYChart.Data<>(0, 3f * pi_4));
+        mSymbolSeriesMarker.getData().add(new XYChart.Data<>(0, pi_4));
+        mSymbolSeriesMarker.getData().add(new XYChart.Data<>(0, -pi_4));
+        mSymbolSeriesMarker.getData().add(new XYChart.Data<>(0, -3 * pi_4));
+        mSymbolChart.getData().add(mSymbolSeriesMarker);
+        getChildren().addAll(buttons, hbox, mSampleChart, mSymbolChart);
+    }
+
+    @Override
+    public void symbol(float symbol)
+    {
+        for(XYChart.Data<Number, Number> data : mSymbolSeriesMarker.getData())
+        {
+            data.setXValue(mSymbolPointer);
+        }
+        mSymbolSeries.getData().get(mSymbolPointer++).setYValue(symbol);
+        mSymbolPointer %= SYMBOL_CHART_SERIES_COUNT;
     }
 
     @Override

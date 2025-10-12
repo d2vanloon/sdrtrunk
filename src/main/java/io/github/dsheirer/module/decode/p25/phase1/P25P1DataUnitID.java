@@ -25,44 +25,51 @@ import java.util.EnumSet;
  */
 public enum P25P1DataUnitID
 {
-    HEADER_DATA_UNIT(0, 648 + 10, 396,true, "HDU  "),
-    TERMINATOR_DATA_UNIT(3, 28, 72, false, "TDU  "),
-    LOGICAL_LINK_DATA_UNIT_1(5, 1568, 864, false, "LDU1 "),
-    TRUNKING_SIGNALING_BLOCK_1(7, 238, 72, false, "TSBK1"),
-    LOGICAL_LINK_DATA_UNIT_2(10, 1568, 864, false, "LDU2 "),
-    PACKET_DATA_UNIT(12, 238, 180, false, "PDU"),
-    TERMINATOR_DATA_UNIT_LINK_CONTROL(15, 308, 216, true, "TDULC"),
+    HEADER_DATA_UNIT(0, 648, 11, 10, "HDU  "),
+    TERMINATOR_DATA_UNIT(3, 0, 2,  28,"TDU  "),
+    LOGICAL_LINK_DATA_UNIT_1(5, 1568, 24, 0, "LDU1 "),
+    TRUNKING_SIGNALING_BLOCK_1(7, 196, 5, 42, "TSBK1"),
+    LOGICAL_LINK_DATA_UNIT_2(10, 1568, 24, 0,  "LDU2 "),
+    PACKET_DATA_UNIT(12, 196, 5, 42, "PDU"),
+    TERMINATOR_DATA_UNIT_LINK_CONTROL(15, 288, 6, 20, "TDULC"),
 
-    //Set to length of LDU plus sync/nid so that next sync detect can force it to a best guess
-    PLACEHOLDER(-1, 1800, 72, false, "PLACEHOLDER"), //Originally: 1686
+    //Set to length and dibit accounting the same as an LDU (ie longest DUID) so that next sync detect can force it to best guess
+    PLACE_HOLDER(-1, 1568, 24, 0, "PLACEHOLDER"), //Originally: 1686
 
     //The following are not true data unit identifiers, rather they are used as identifiers
-    ALTERNATE_MULTI_BLOCK_TRUNKING_CONTROL(-1, -1, 72, false, "AMBTC"),
-    IP_PACKET_DATA(-1, 0, 72, false, "IPPKT"),
-    PACKET_DATA_UNIT_BLOCK_1(-1, 448, 288, false, "PDU"),
-    PACKET_DATA_UNIT_BLOCK_2(-1, 588, 334, false, "PDU"),
-    PACKET_DATA_UNIT_BLOCK_3(-1, 798, 468, false, "PDU"),
-    PACKET_DATA_UNIT_BLOCK_4(-1, 1008, 534, false, "PDU"),
-    PACKET_DATA_UNIT_BLOCK_5(-1, 1218, 634, false, "PDU"),
-    SUBNETWORK_DEPENDENT_CONVERGENCE_PROTOCOL(-1, 0, 72, false, "SNDCP"),
-    TRUNKING_SIGNALING_BLOCK_2(7, 448, 72, false, "TSBK2"),
-    TRUNKING_SIGNALING_BLOCK_3(7, 588, 72, false, "TSBK3"),
-    UNCONFIRMED_MULTI_BLOCK_TRUNKING_CONTROL(-1, -1, 72, false, "UMBTC"),
+    ALTERNATE_MULTI_BLOCK_TRUNKING_CONTROL(-1, -1, 0, 0, "AMBTC"),
+    IP_PACKET_DATA(-1, 0, 0, 0, "IPPKT"),
+    PACKET_DATA_UNIT_BLOCK_1(-1, 196 * 2, 8, 56, "PDU"),
+    PACKET_DATA_UNIT_BLOCK_2(-1, 196 * 3, 10, 0, "PDU"),
+    PACKET_DATA_UNIT_BLOCK_3(-1, 196 * 4, 13, 14, "PDU"),
+    PACKET_DATA_UNIT_BLOCK_4(-1, 196 * 5, 16, 28, "PDU"),
+    PACKET_DATA_UNIT_BLOCK_5(-1, 196 * 6, 19, 42, "PDU"),
+    SUBNETWORK_DEPENDENT_CONVERGENCE_PROTOCOL(-1, 0, 0, 0, "SNDCP"),
+    TRUNKING_SIGNALING_BLOCK_2(7, 196 * 2, 8, 56, "TSBK2"),
+    TRUNKING_SIGNALING_BLOCK_3(7, 196 * 3, 10, 0,"TSBK3"),
+    UNCONFIRMED_MULTI_BLOCK_TRUNKING_CONTROL(-1, -1, 0, 0, "UMBTC"),
 
-    UNKNOWN(-1, -1, 72, false, "UNKNOWN");
+    UNKNOWN(-1, -1, 0, 0, "UNKNOWN");
 
     private final int mValue;
     private final int mMessageLength;
     private final int mElapsedDibitLength;
-    private final boolean mTrailingStatusDibit;
     private final String mLabel;
 
-    P25P1DataUnitID(int value, int length, int elapsedDibitLength, boolean trailingStatusDibit, String label)
+    /**
+     * Constructs a Data Unit ID (DUID) entry
+     * @param value transmitted in the NID
+     * @param messageLength in bits
+     * @param statusDibits count
+     * @param nullBits trailing null bits used to pad the message length to the final status dibit
+     * @param label for the DUID
+     */
+    P25P1DataUnitID(int value, int messageLength, int statusDibits, int nullBits, String label)
     {
         mValue = value;
-        mMessageLength = length;
-        mElapsedDibitLength = elapsedDibitLength;
-        mTrailingStatusDibit = trailingStatusDibit;
+        mMessageLength = messageLength + nullBits;
+        //Elapsed dibit length starts with: sync(24) + nid(32) = 56 dibits
+        mElapsedDibitLength = 56 + (messageLength / 2) + statusDibits + (nullBits / 2);
         mLabel = label;
     }
 
@@ -72,18 +79,6 @@ public enum P25P1DataUnitID
 
     public static final EnumSet<P25P1DataUnitID> TSBK_DATA_UNITS = EnumSet.of(TRUNKING_SIGNALING_BLOCK_1,
             TRUNKING_SIGNALING_BLOCK_2, TRUNKING_SIGNALING_BLOCK_3);
-
-    public static final EnumSet<P25P1DataUnitID> DEBUG_VALIDATED_ELAPSED_DIBIT_COUNTS = EnumSet.of(HEADER_DATA_UNIT,
-            TERMINATOR_DATA_UNIT, LOGICAL_LINK_DATA_UNIT_1, LOGICAL_LINK_DATA_UNIT_2, TRUNKING_SIGNALING_BLOCK_1,
-            TERMINATOR_DATA_UNIT_LINK_CONTROL, PACKET_DATA_UNIT);
-
-    /**
-     * Temporary use to identify the elapsed dibit lengths for all of the primary DUIDs for the soft symbol processor
-     */
-    public boolean isValidatedElapsedDibitLengthDUID()
-    {
-        return DEBUG_VALIDATED_ELAPSED_DIBIT_COUNTS.contains(this);
-    }
 
     /**
      * Indicates if this DUID is a primary DUID carried by the NID.
@@ -126,6 +121,7 @@ public enum P25P1DataUnitID
     {
         return mElapsedDibitLength;
     }
+
     /**
      * Short display label
      */
@@ -139,7 +135,7 @@ public enum P25P1DataUnitID
      */
     public boolean hasTrailingStatusDibit()
     {
-        return mTrailingStatusDibit;
+        return false;
     }
 
     /**

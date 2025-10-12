@@ -23,7 +23,6 @@ import io.github.dsheirer.alias.AliasList;
 import io.github.dsheirer.dsp.filter.FilterFactory;
 import io.github.dsheirer.dsp.filter.fir.FIRFilterSpecification;
 import io.github.dsheirer.dsp.filter.fir.real.IRealFilter;
-import io.github.dsheirer.dsp.filter.fir.real.RealFIRFilter;
 import io.github.dsheirer.dsp.psk.demod.DifferentialDemodulator;
 import io.github.dsheirer.dsp.psk.demod.DifferentialDemodulatorFactory;
 import io.github.dsheirer.dsp.squelch.PowerMonitor;
@@ -61,6 +60,10 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * APCO25 Phase 1 decoder.  Demodulates a complex baseband (I/Q) sample stream with sync detection and message framing.
+ * Registered message listener receives the detected and framed messages.
+ */
 public class P25P1Decoder extends Decoder implements IByteBufferProvider, IComplexSamplesListener, ISourceEventListener,
         ISourceEventProvider, Listener<ComplexSamples>
 {
@@ -74,8 +77,6 @@ public class P25P1Decoder extends Decoder implements IByteBufferProvider, ICompl
     private P25P1MessageProcessor mMessageProcessor = new P25P1MessageProcessor();
     private IRealFilter mIBasebandFilter;
     private IRealFilter mQBasebandFilter;
-    private RealFIRFilter mRRCFilterI;
-    private RealFIRFilter mRRCFilterQ;
     private PowerMonitor mPowerMonitor = new PowerMonitor();
 
     @Override
@@ -95,7 +96,6 @@ public class P25P1Decoder extends Decoder implements IByteBufferProvider, ICompl
      */
     public void setSampleRate(double sampleRate)
     {
-        System.out.println("Setting Sample Rate: " + sampleRate);
         if(sampleRate <= SYMBOL_RATE * 2)
         {
             throw new IllegalArgumentException("Sample rate [" + sampleRate + "] must be >9600 (2 * " +
@@ -109,21 +109,6 @@ public class P25P1Decoder extends Decoder implements IByteBufferProvider, ICompl
         mSymbolProcessor.setSamplesPerSymbol(mDemodulator.getSamplesPerSymbol());
         mMessageFramer.setListener(mMessageProcessor);
         mMessageProcessor.setMessageListener(getMessageListener());
-
-        float decimation = 1;
-        float decimatedSampleRate = (float)sampleRate / decimation;
-        float rrcAlpha = Math.abs((float)(5760.0 / decimatedSampleRate));
-        int symbolLength = (int)Math.floor((-44 * rrcAlpha) + 33);
-        symbolLength += symbolLength % 2; //Make the symbol length even
-
-        if(symbolLength < 0)
-        {
-            symbolLength = 2;
-        }
-
-        float[] taps = FilterFactory.getRootRaisedCosine(decimatedSampleRate / SYMBOL_RATE, symbolLength, rrcAlpha);
-        mRRCFilterI = new RealFIRFilter(taps);
-        mRRCFilterQ = new RealFIRFilter(taps);
     }
 
     /**
@@ -133,19 +118,19 @@ public class P25P1Decoder extends Decoder implements IByteBufferProvider, ICompl
     @Override
     public void receive(ComplexSamples samples)
     {
+        //Update the message framer with the timestamp from the incoming sample buffer.
         mMessageFramer.setTimestamp(samples.timestamp());
-//TODO: should we use different filters for different radio formats (e.g. C4FM vs LSM vs Conventional)???
+
         float[] i = mIBasebandFilter.filter(samples.i());
         float[] q = mQBasebandFilter.filter(samples.q());
-//        float[] i = samples.i();
-//        float[] q = samples.q();
-
-//        i = mRRCFilterI.filter(samples.i());
-//        q = mRRCFilterQ.filter(samples.q());
 
         //Process buffer for power measurements
         mPowerMonitor.process(i, q);
+
+        //Differential demodulation
         float[] demodulated = mDemodulator.demodulate(i, q);
+
+        //Process samples into symbols and apply message sync detection and framing.
         mSymbolProcessor.receive(demodulated);
     }
 
@@ -277,8 +262,8 @@ public class P25P1Decoder extends Decoder implements IByteBufferProvider, ICompl
 //        String directory = "D:\\DQPSK Equalizer Research - P25\\"; //Windows
         String directory = "/media/denny/T9/DQPSK Equalizer Research - P25/"; //Linux
 
-        String file = directory + "P25-S1-Conventional-repeater-20241115_212221_469325000_QPS_Digital_Kynoch_Kynoch_Digital_59_baseband.wav";
-        config.setModulation(Modulation.C4FM);
+//        String file = directory + "P25-S1-Conventional-repeater-20241115_212221_469325000_QPS_Digital_Kynoch_Kynoch_Digital_59_baseband.wav";
+//        config.setModulation(Modulation.C4FM);
 
 //        String file = directory + "P25-S2-LSM-20241225_040119_460500000_CNYICC_Onondaga_Onondaga_CC_0_baseband.wav";
 //        config.setModulation(Modulation.CQPSK);
@@ -288,6 +273,9 @@ public class P25P1Decoder extends Decoder implements IByteBufferProvider, ICompl
 
 //        String file = directory + "P25-S4-LSM-TCH-Data-20250105_141051_453587500_CNYICC_Onondaga_T-Onondaga_CC_38_baseband.wav";
 //        config.setModulation(Modulation.CQPSK);
+
+        String file = directory + "P25-S5-LSM-CCH-20250923_034304_460500000_CNYICC_Onondaga_Onondaga-CC_0_baseband.wav";
+        config.setModulation(Modulation.CQPSK);
 
         boolean autoReplay = false;
 
@@ -345,46 +333,48 @@ public class P25P1Decoder extends Decoder implements IByteBufferProvider, ICompl
 
                 double bitErrorRate = (double)mBitErrorCounter / (double)mBitCounter * 100.0;
 
+                boolean logEverything = true;
                 boolean logFLC = true;
                 boolean logSLC = true;
                 boolean logCACH = true;
                 boolean logIdles = true;
-                boolean logEverything = true;
-
-                if(!logEverything && logFLC)
-                {
-                    if(iMessage instanceof FullLCMessage)
-                    {
-                        System.out.println(">>MESSAGE: TS" + iMessage.getTimeslot() + " " + iMessage + " \t\t[" + errors + " | " + mBitErrorCounter + " | Valid:" + mValidMessageCounter + " Total:" + mTotalMessageCounter + " Msgs] Rate [" + DECIMAL_FORMAT.format(bitErrorRate) + " %]");
-                    }
-                    else if(iMessage instanceof Terminator terminator)
-                    {
-                        System.out.println(">>MESSAGE: TS" + iMessage.getTimeslot() + " " + iMessage + " \t\t[" + errors + " | " + mBitErrorCounter + " | Valid:" + mValidMessageCounter + " Total:" + mTotalMessageCounter + " Msgs] Rate [" + DECIMAL_FORMAT.format(bitErrorRate) + " %]");
-                    }
-                    else if(iMessage instanceof DataMessageWithLinkControl)
-                    {
-                        System.out.println(">>MESSAGE: TS" + iMessage.getTimeslot() + " " + iMessage + " \t\t[" + errors + " | " + mBitErrorCounter + " | Valid:" + mValidMessageCounter + " Total:" + mTotalMessageCounter + " Msgs] Rate [" + DECIMAL_FORMAT.format(bitErrorRate) + " %]");
-                    }
-                }
-
-                if(!logEverything && logCACH && iMessage instanceof DMRBurst burst && burst.hasCACH())
-                {
-                    System.out.println("CACH:" + burst.getCACH());
-                }
-
-                if(!logEverything && logSLC && iMessage instanceof ShortLCMessage)
-                {
-                    System.out.println(">>MESSAGE: TS" + iMessage.getTimeslot() + " " + iMessage + " \t\t[" + errors + " | " + mBitErrorCounter + " | Valid:" + mValidMessageCounter + " Total:" + mTotalMessageCounter + " Msgs] Rate [" + DECIMAL_FORMAT.format(bitErrorRate) + " %]");
-                }
 
                 if(logEverything)
                 {
                     System.out.println(">>MESSAGE: TS" + iMessage.getTimeslot() + " " + iMessage + " \t\t[" + errors + " | " + mBitErrorCounter + " | Valid:" + mValidMessageCounter + " Total:" + mTotalMessageCounter + " Msgs] Rate [" + DECIMAL_FORMAT.format(bitErrorRate) + " %]");
                 }
-
-                if(!logEverything && logIdles && iMessage instanceof SyncLossMessage)
+                else
                 {
-                    System.out.println(">>MESSAGE: TS" + iMessage.getTimeslot() + " " + iMessage + " \t\t[" + errors + " | " + mBitErrorCounter + " | Valid:" + mValidMessageCounter + " Total:" + mTotalMessageCounter + " Msgs] Rate [" + DECIMAL_FORMAT.format(bitErrorRate) + " %]");
+                    if (logFLC)
+                    {
+                        if(iMessage instanceof FullLCMessage)
+                        {
+                            System.out.println(">>MESSAGE: TS" + iMessage.getTimeslot() + " " + iMessage + " \t\t[" + errors + " | " + mBitErrorCounter + " | Valid:" + mValidMessageCounter + " Total:" + mTotalMessageCounter + " Msgs] Rate [" + DECIMAL_FORMAT.format(bitErrorRate) + " %]");
+                        }
+                        else if(iMessage instanceof Terminator terminator)
+                        {
+                            System.out.println(">>MESSAGE: TS" + iMessage.getTimeslot() + " " + iMessage + " \t\t[" + errors + " | " + mBitErrorCounter + " | Valid:" + mValidMessageCounter + " Total:" + mTotalMessageCounter + " Msgs] Rate [" + DECIMAL_FORMAT.format(bitErrorRate) + " %]");
+                        }
+                        else if(iMessage instanceof DataMessageWithLinkControl)
+                        {
+                            System.out.println(">>MESSAGE: TS" + iMessage.getTimeslot() + " " + iMessage + " \t\t[" + errors + " | " + mBitErrorCounter + " | Valid:" + mValidMessageCounter + " Total:" + mTotalMessageCounter + " Msgs] Rate [" + DECIMAL_FORMAT.format(bitErrorRate) + " %]");
+                        }
+                    }
+
+                    if(logCACH && iMessage instanceof DMRBurst burst && burst.hasCACH())
+                    {
+                        System.out.println("CACH:" + burst.getCACH());
+                    }
+
+                    if(logSLC && iMessage instanceof ShortLCMessage)
+                    {
+                        System.out.println(">>MESSAGE: TS" + iMessage.getTimeslot() + " " + iMessage + " \t\t[" + errors + " | " + mBitErrorCounter + " | Valid:" + mValidMessageCounter + " Total:" + mTotalMessageCounter + " Msgs] Rate [" + DECIMAL_FORMAT.format(bitErrorRate) + " %]");
+                    }
+
+                    if(logIdles && iMessage instanceof SyncLossMessage)
+                    {
+                        System.out.println(">>MESSAGE: TS" + iMessage.getTimeslot() + " " + iMessage + " \t\t[" + errors + " | " + mBitErrorCounter + " | Valid:" + mValidMessageCounter + " Total:" + mTotalMessageCounter + " Msgs] Rate [" + DECIMAL_FORMAT.format(bitErrorRate) + " %]");
+                    }
                 }
             }
         });

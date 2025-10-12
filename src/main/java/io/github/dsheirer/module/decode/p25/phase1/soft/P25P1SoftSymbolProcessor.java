@@ -155,7 +155,9 @@ public class P25P1SoftSymbolProcessor
                     //TODO: comment this code out after we're finished with debug
                     getSyncResultsViewer().symbol(softSymbol);
 
-                    delayedSymbol = mSymbolDelayLine.insert(toSymbol(softSymbol));
+                    Dibit symbol = toSymbol(softSymbol);
+                    mEqualizer.adjust(symbol.getIdealPhase() - softSymbol);
+                    delayedSymbol = mSymbolDelayLine.insert(symbol);
                     mMessageFramer.receive(delayedSymbol);
                     mDibitAssembler.receive(delayedSymbol);
 
@@ -219,9 +221,6 @@ public class P25P1SoftSymbolProcessor
                             correctionCandidate = mEqualizer.getCorrection(correctionCandidate.getAdditionalOffset(), 0.0, correctionCandidate.getDetectionScore(), correctionCandidate.getDetectionScore());
                             validateNID(correctionCandidate);
                         }
-
-                        //TODO: this needs updated to test both .isValid() OR .hasHighQualityDetectionScore()
-
 
                         if(correctionCandidate.isValid())
                         {
@@ -969,18 +968,39 @@ public class P25P1SoftSymbolProcessor
      */
     abstract class Equalizer
     {
+        private static final float MAX_BALANCE_ADJUSTMENT = 0.4f;
+        private static final float BALANCE_LOOP_GAIN = 0.3f;
         protected boolean mInitialized = false;
         protected float mBalance = 0.0f;
+        protected float mOptimizedBalance = 0.0f;
+        protected float mBalanceAdjustment = 0.0f;
         protected float mGain = 1.0f;
 
         /**
          * Equalize the symbol with balance and optional gain.
+         *
          * @param symbol to equalize.
          */
         public abstract float equalize(float symbol);
 
         /**
+         * Adjusts the symbol balance from the symbol error to address multi-path and fading between sync periods.
+         * @param symbolError calculated from the decoded symbol.
+         */
+        public void adjust(float symbolError)
+        {
+            if(mInitialized)
+            {
+                mBalanceAdjustment += (symbolError * BALANCE_LOOP_GAIN);
+                mBalanceAdjustment = Math.max(mBalanceAdjustment, -MAX_BALANCE_ADJUSTMENT);
+                mBalanceAdjustment = Math.min(mBalanceAdjustment, MAX_BALANCE_ADJUSTMENT);
+                mBalance = mOptimizedBalance + mBalanceAdjustment;
+            }
+        }
+
+        /**
          * Equalizes both samples with optional phase wrap detection and returns the interpolated value at the mu offset.
+         *
          * @param sample1 of the sample stream
          * @param sample2 of the sample stream
          * @param mu interpolation point between sample 1 and sample 2
@@ -1021,12 +1041,14 @@ public class P25P1SoftSymbolProcessor
 
         /**
          * Process the samples buffer to correct the balance and gain of the (copyLength) newest samples in the buffer.
+         *
          * @param copyLength quantity of newly added samples in the buffer
          */
         public abstract void process(int copyLength);
 
         /**
          * Process the samples buffer to detect if the deviation between symbols exceeds a threshold.
+         *
          * @param offset into the sample buffer to the last symbol.
          * @return true if noisy
          */
@@ -1034,6 +1056,7 @@ public class P25P1SoftSymbolProcessor
 
         /**
          * Calculates the sync correlation score at the specified offset and samples per symbol interval.
+         *
          * @param offset to the final symbol in the soft symbol buffer
          * @param samplesPerSymbol spacing to test for.
          * @return correlation score.
@@ -1043,6 +1066,7 @@ public class P25P1SoftSymbolProcessor
         /**
          * Indicates if this equalizer is initialized, meaning it has processed at least 1x sync detection to establish
          * initial gain and balance values.
+         *
          * @return true if initialized.
          */
         public boolean isInitialized()
@@ -1052,6 +1076,7 @@ public class P25P1SoftSymbolProcessor
 
         /**
          * Current balance value
+         *
          * @return balance value.
          */
         public float balance()
@@ -1061,6 +1086,7 @@ public class P25P1SoftSymbolProcessor
 
         /**
          * Current gain value.
+         *
          * @return gain value
          */
         public float gain()
@@ -1070,6 +1096,7 @@ public class P25P1SoftSymbolProcessor
 
         /**
          * Applies equalizer correction settings.
+         *
          * @param correction settings to apply
          */
         public void apply(Correction correction)
@@ -1103,23 +1130,13 @@ public class P25P1SoftSymbolProcessor
                 mBalance += TWO_PI;
             }
 
-            //Constrain balance to +/- PI/4
+            mOptimizedBalance = mBalance;
+            mBalanceAdjustment = 0f;
 
             //Constrain gain between 1.0f and 1.35f
             mGain = Math.min(mGain, EQUALIZER_MAXIMUM_GAIN);
             mGain = Math.max(mGain, 1.0f);
-
-//            if(!mInitialized)
-//            {
-//                System.out.println("Correcting buffer samples to initialize the equalizer");
-//                //Apply the initial gain settings to the remaining buffer samples to affect subsequent sampling
-//                for(int x = 0; x < mBuffer.length; x++)
-//                {
-//                    mBuffer[x] = (mBuffer[x] + mBalance) * mGain;
-//                }
-//
-                mInitialized = true;
-//            }
+            mInitialized = true;
         }
 
         /**
@@ -1135,8 +1152,7 @@ public class P25P1SoftSymbolProcessor
          * @param optimizationScore as calculated for the timing correction/adjustment
          * @return correction candidate
          */
-        public abstract Correction getCorrection(double additionalOffset, double timingCorrection,
-                                                 float detectionScore, float optimizationScore);
+        public abstract Correction getCorrection(double additionalOffset, double timingCorrection, float detectionScore, float optimizationScore);
     }
 
     /**

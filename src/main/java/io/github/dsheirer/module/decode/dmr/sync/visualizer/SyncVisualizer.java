@@ -118,6 +118,7 @@ public class SyncVisualizer extends VBox implements ISyncResultsListener
         float pi_4 = (float)Math.PI / 4f;
         mSymbolSeriesMarker.getData().add(new XYChart.Data<>(0, 3f * pi_4));
         mSymbolSeriesMarker.getData().add(new XYChart.Data<>(0, pi_4));
+        mSymbolSeriesMarker.getData().add(new XYChart.Data<>(0, 0));
         mSymbolSeriesMarker.getData().add(new XYChart.Data<>(0, -pi_4));
         mSymbolSeriesMarker.getData().add(new XYChart.Data<>(0, -3 * pi_4));
         mSymbolChart.getData().add(mSymbolSeriesMarker);

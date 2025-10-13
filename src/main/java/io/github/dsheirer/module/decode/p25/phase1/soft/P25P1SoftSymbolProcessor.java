@@ -56,9 +56,8 @@ public class P25P1SoftSymbolProcessor
     private static final float SYNC_THRESHOLD_DETECTION = 60;
     private static final float SYNC_THRESHOLD_OPTIMIZED = 80;
     private static final float SYNC_THRESHOLD_EQUALIZED = 110;
+    private static final float SYMBOL_TIMING_GAIN = 0.25f;
     private static final float EQUALIZER_LOOP_GAIN = 0.25f;
-//    private static final float EQUALIZER_MAXIMUM_BALANCE = (float)(Math.PI / 4.0);
-    private static final float EQUALIZER_MAXIMUM_BALANCE = 1.0f;
     private static final float EQUALIZER_RECALIBRATE_THRESHOLD = (float)(Math.PI / 8.0);
     private static final float EQUALIZER_MAXIMUM_GAIN = 1.35f;
     private static final float SAMPLES_PER_SYMBOL_ALLOWABLE_DEVIATION = 0.005f; //.5%
@@ -76,6 +75,7 @@ public class P25P1SoftSymbolProcessor
     private float mLaggingSyncOffset2;
     private double mSamplesPerSymbol;
     private double mObservedSamplesPerSymbol;
+    private double mMaxFineSyncTimingAdjustment;
     private double mSyncOffset;
     private int mSyncOffsetForReload;
     private double mSamplePoint;
@@ -149,11 +149,10 @@ public class P25P1SoftSymbolProcessor
                 {
                     mSymbolsSinceLastSync++;
                     mDebugSymbolCount++;
-
                     softSymbol = mEqualizer.getEqualizedSymbol(mBuffer[mBufferPointer], mBuffer[mBufferPointer + 1], mSamplePoint);
 
                     //TODO: comment this code out after we're finished with debug
-                    getSyncResultsViewer().symbol(softSymbol);
+//                    getSyncResultsViewer().symbol(softSymbol);
 
                     Dibit symbol = toSymbol(softSymbol);
                     mEqualizer.adjust(symbol.getIdealPhase() - softSymbol);
@@ -169,7 +168,7 @@ public class P25P1SoftSymbolProcessor
                     {
                         if(mSymbolsSinceLastSync > 1 && scorePrimary > SYNC_THRESHOLD_DETECTION)
                         {
-                            correctionCandidate = optimize(0, scorePrimary);
+                            correctionCandidate = mEqualizer.optimize(0, scorePrimary);
                             tag = "FINE SYNC DETECTION - SCORE:" + scorePrimary;
                         }
                     }
@@ -190,19 +189,19 @@ public class P25P1SoftSymbolProcessor
                             if(scorePrimary > SYNC_THRESHOLD_DETECTION && scorePrimary > scoreLag1 && scorePrimary > scoreLag2)
                             {
                                 tag = "COARSE - [PRIMARY]:" + scorePrimary + " LAG1:" + scoreLag1 + " LAG2:" + scoreLag2;
-                                correctionCandidate = optimize(0.0f, scorePrimary);
+                                correctionCandidate = mEqualizer.optimize(0.0f, scorePrimary);
                             }
 
                             if(correctionCandidate == INVALID_SYNC_DETECTION && scoreLag1 > SYNC_THRESHOLD_DETECTION && scoreLag1 > scoreLag2)
                             {
                                 tag = "COARSE - PRIMARY:" + scorePrimary + " [LAG1]:" + scoreLag1 + " LAG2:" + scoreLag2;
-                                correctionCandidate = optimize(-mLaggingSyncOffset1, scoreLag1);
+                                correctionCandidate = mEqualizer.optimize(-mLaggingSyncOffset1, scoreLag1);
                             }
 
                             if(correctionCandidate == INVALID_SYNC_DETECTION && scoreLag2 > SYNC_THRESHOLD_DETECTION)
                             {
                                 tag = "COARSE - PRIMARY:" + scorePrimary + " LAG1:" + scoreLag1 + " [LAG2]:" + scoreLag2;
-                                correctionCandidate = optimize(-mLaggingSyncOffset2, scoreLag2);
+                                correctionCandidate = mEqualizer.optimize(-mLaggingSyncOffset2, scoreLag2);
                             }
                         }
                     }
@@ -236,7 +235,7 @@ public class P25P1SoftSymbolProcessor
                                 mSymbolDelayLine.insert(syncSymbol);
                             }
 
-                            System.out.println(correctionCandidate + " Samples [" + mDebugSampleCount + "] Symbols [" + mDebugSymbolCount + "]");
+//                            System.out.println(correctionCandidate + " Samples [" + mDebugSampleCount + "] Symbols [" + mDebugSymbolCount + "]");
 
                             if(mDebugSampleCount > debugVisualizeAfterSample)
                             {
@@ -255,7 +254,7 @@ public class P25P1SoftSymbolProcessor
                                 mSymbolDelayLine.insert(syncSymbol);
                             }
 
-                            System.out.println(correctionCandidate + " Samples [" + mDebugSampleCount + "] Symbols [" + mDebugSymbolCount + "]");
+//                            System.out.println(correctionCandidate + " Samples [" + mDebugSampleCount + "] Symbols [" + mDebugSymbolCount + "]");
 
                             if(mDebugSampleCount > debugVisualizeAfterSample)
                             {
@@ -264,13 +263,12 @@ public class P25P1SoftSymbolProcessor
                         }
                         else
                         {
-                            System.out.println(correctionCandidate + " Samples [" + mDebugSampleCount +
-                                    "] Symbols [" + mDebugSymbolCount + "]");
-
-                            if(mDebugSampleCount > debugVisualizeAfterSample)
-                            {
-                                visualizeSyncDetect(0, true, "*** INVALID SYNC DETECTION *** " + tag + " OPTIMIZE SCORE:" + correctionCandidate.getOptimizationScore());
-                            }
+//                            System.out.println(correctionCandidate + " Samples [" + mDebugSampleCount + "] Symbols [" + mDebugSymbolCount + "]");
+//
+//                            if(mDebugSampleCount > debugVisualizeAfterSample)
+//                            {
+//                                visualizeSyncDetect(0, true, "*** INVALID SYNC DETECTION *** " + tag + " OPTIMIZE SCORE:" + correctionCandidate.getOptimizationScore());
+//                            }
                         }
 
                         mPreviousMessageSymbolLength = mSymbolsSinceLastSync;
@@ -294,256 +292,19 @@ public class P25P1SoftSymbolProcessor
      */
     private void apply(Correction correction)
     {
-        mSamplePoint += correction.getTimingCorrection();
-
-//        while(mSamplePoint < 0)
-//        {
-//            mSamplePoint++;
-//            mBufferPointer--;
-//        }
-//
-//
-//        while(mSamplePoint > 1)
-//        {
-//            mSamplePoint--;
-//            mBufferPointer++;
-//        }
+        if(mFineSync)
+        {
+            double adjustment = correction.getTimingCorrection();
+            adjustment = Math.max(adjustment, -mMaxFineSyncTimingAdjustment);
+            adjustment = Math.min(adjustment, mMaxFineSyncTimingAdjustment);
+            mSamplePoint += adjustment;
+        }
+        else
+        {
+            mSamplePoint += correction.getTimingCorrection();
+        }
 
         mEqualizer.apply(correction);
-    }
-
-    /**
-     * LSM scoring method.
-     * @param derivatives
-     * @param offset
-     * @param halfSPS
-     * @return
-     */
-    public static float score(float[] derivatives, float offset, float halfSPS)
-    {
-        float score = 0f;
-
-        //TODO: optimize the variable allocation and reuse
-
-        //Process 24 symbol (s) periods
-        for(int s = 0; s < 24; s++)
-        {
-            //Symbol
-            int integral = (int)Math.floor(offset);
-
-            if(integral + 1 >= derivatives.length)
-            {
-                System.out.println("Breaking at offset: " + offset);
-                break;
-            }
-
-            float fractional = offset - integral;
-            score -= LinearInterpolator.calculate(derivatives[integral], derivatives[integral + 1], fractional);
-
-            offset += halfSPS;
-
-            //Inter-symbol transient
-            integral = (int)Math.floor(offset);
-
-            if(integral + 1 >= derivatives.length)
-            {
-                System.out.println("Breaking at offset: " + offset);
-                break;
-            }
-
-            fractional = offset - integral;
-            score += LinearInterpolator.calculate(derivatives[integral], derivatives[integral + 1], fractional);
-            offset += halfSPS;
-        }
-
-        return score;
-    }
-
-    private Correction optimizeLSM(double additionalOffset, float detectionScore)
-    {
-        if(mDebugSymbolCount == 5297)
-        {
-            int a = 0;
-        }
-        float halfSPS = (float)(mObservedSamplesPerSymbol / 2.0f);
-        double endOffset = (mBufferPointer + mSamplePoint + additionalOffset); //Any additional offset is negative
-        double startOffset = endOffset - (mObservedSamplesPerSymbol * 23);
-
-        int start = (int)Math.floor(startOffset - mObservedSamplesPerSymbol);
-        int end = (int)Math.ceil(endOffset + mObservedSamplesPerSymbol);
-        float startDelta = (float)(startOffset - start) - 0.5f;
-        float adjustment = 0.0f;
-
-        float[] derivatives = new float[end - start];
-        int derivativesPointer = 0;
-        float sample1 = mEqualizer.equalize(mBuffer[start]);
-        float sample2 = mEqualizer.equalize(mBuffer[start + 1]);
-
-        for(int x = start + 2; x < end; x++)
-        {
-            float derivative = Math.abs(sample1 - sample2);
-
-            if(derivative < 6.0f)
-            {
-                derivatives[derivativesPointer++] = derivative;
-            }
-
-            sample1 = sample2;
-            sample2 = mEqualizer.equalize(mBuffer[x]);
-        }
-
-        float increment = 1.0f;
-        float center = startDelta;
-        float left = center - increment;
-        float right = center + increment;
-
-        float leftScore = score(derivatives, left, halfSPS);
-        float centerScore = score(derivatives, center, halfSPS);
-        float rightScore = score(derivatives, right, halfSPS);
-
-        while(increment > 0.02f && Math.abs(adjustment) < halfSPS)
-        {
-            if(leftScore > centerScore && leftScore > rightScore)
-            {
-                right = center;
-                rightScore = centerScore;
-                center = left;
-                centerScore = leftScore;
-                left = center - increment;
-                leftScore = score(derivatives, left, halfSPS);
-                adjustment -= increment;
-            }
-            else if(rightScore > leftScore && rightScore > centerScore)
-            {
-                left = center;
-                leftScore = centerScore;
-                center = right;
-                centerScore = rightScore;
-                right = center + increment;
-                rightScore = score(derivatives, right, halfSPS);
-                adjustment += increment;
-            }
-            else
-            {
-                increment /= 2.0f;
-                left = center - increment;
-                leftScore = score(derivatives, left, halfSPS);
-                right = center + increment;
-                rightScore = score(derivatives, right, halfSPS);
-            }
-        }
-
-        //Final check to see if left or right score is better than center.
-        if(leftScore > centerScore)
-        {
-            adjustment -= increment;
-        }
-        else if(rightScore > centerScore)
-        {
-            adjustment += increment;
-        }
-
-//        for(int x = 0; x < 24; x++)
-//        {
-//            float offset = startDelta + adjustment + (float)(x * mObservedSamplesPerSymbol) + 1; //Plus one for XCALC 1-based indexes
-//            System.out.println("\tSymbol " + x + " Offset [+1 XCALC]:" + offset);
-//        }
-//        System.out.println("Derivatives " + Arrays.toString(derivatives));
-//        System.out.println("Additional Offset: " + additionalOffset + " Adjustment: " + adjustment + " Start Offset: " + startOffset + " Start Delta: " + startDelta);
-
-        adjustment += 0.5f; //Adjust by 1/2 sample to account for samples-to-derivatives conversion.
-
-        float score = mEqualizer.score(mBufferPointer + mSamplePoint + adjustment + additionalOffset, mObservedSamplesPerSymbol);
-        return mEqualizer.getCorrection(additionalOffset, adjustment, detectionScore, score);
-    }
-
-    /**
-     * On sync detection, calculates the optimal timing adjustment that achieves the highest sync correlation score or
-     * returns an INVALID_SYNC_DETECTION sentinel value if the correlation score doesn't exceed the threshold.
-     * @param additionalOffset from current mBufferPointer and mSamplePoint.  This can be zero offset for the primary
-     * sync detector or a lagging offset for the lagging sync detectors.
-     * @return optimized timing adjustment or NO_OPTIMIZATION sentinel value.
-     */
-    private Correction optimize(double additionalOffset, float detectionScore)
-    {
-        if(mModulation == Modulation.CQPSK)
-        {
-            return optimizeLSM(additionalOffset, detectionScore);
-        }
-
-        //Offset is the start of the first sample of the first symbol of the sync pattern calculated from the current
-        //buffer pointer and sample point which should be the final sample of the final symbol of the detected sync.
-        double offset = mBufferPointer + mSamplePoint + additionalOffset;
-
-        //Reject any sync detections where the sample:sample standard deviation exceeds the noise threshold.
-        if(mEqualizer.isNoisy(offset))
-        {
-            return INVALID_SYNC_DETECTION;
-        }
-
-        //Find the optimal symbol timing
-        double stepSize = mSamplesPerSymbol / (mFineSync ? 16.0 : 8.0); //Start at 1/8th for coarse & 1/16th for fine
-        double stepSizeMin = mOptimizeFineIncrement;
-        double adjustment = 0.0;
-
-        //In coarse sync mode, constrain max adjustment to half a symbol period so that a lagging sync detect doesn't
-        //preempt a primary sync detect prematurely and cause a significant timing correction.  So, we constrain the
-        //max correction to a half symbol period for coarse sync mode.
-        double adjustmentMax = mFineSync ? mSamplesPerSymbol : (mSamplesPerSymbol / 2.0);
-        double candidate = offset;
-
-        float scoreCenter = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
-
-        candidate = offset - stepSize;
-        float scoreLeft = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
-
-        candidate = offset + stepSize;
-        float scoreRight = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
-
-        while(stepSize > stepSizeMin && Math.abs(adjustment) <= adjustmentMax)
-        {
-            if(scoreLeft > scoreRight && scoreLeft > scoreCenter)
-            {
-                adjustment -= stepSize;
-                scoreRight = scoreCenter;
-                scoreCenter = scoreLeft;
-
-                candidate = offset + adjustment - stepSize;
-                scoreLeft = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
-            }
-            else if(scoreRight > scoreLeft && scoreRight > scoreCenter)
-            {
-                adjustment += stepSize;
-                scoreLeft = scoreCenter;
-                scoreCenter = scoreRight;
-
-                candidate = offset + adjustment + stepSize;
-                scoreRight = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
-            }
-            else
-            {
-                stepSize *= 0.5f;
-
-                if(stepSize > stepSizeMin)
-                {
-                    candidate = offset + adjustment - stepSize;
-                    scoreLeft = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
-
-                    candidate = offset + adjustment + stepSize;
-                    scoreRight = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
-                }
-            }
-        }
-
-        //If we didn't find an optimal correlation score above the 95 threshold, return a false sync.
-        if(scoreCenter < SYNC_THRESHOLD_OPTIMIZED)
-        {
-            return INVALID_SYNC_DETECTION;
-        }
-
-//        System.out.println("\t\t$$$ Adjustment: " + adjustment + " Additional: " + additionalOffset + " Total: " + (adjustment + additionalOffset));
-
-        return mEqualizer.getCorrection(additionalOffset, adjustment, detectionScore, scoreCenter);
     }
 
     private SyncResultsViewer getSyncResultsViewer()
@@ -563,10 +324,10 @@ public class P25P1SoftSymbolProcessor
      */
     public void visualizeSyncDetect(float score, boolean primary, String tag)
     {
-//        if(mDebugSymbolCount < 5000)
-//        {
-//            return;
-//        }
+        if(true)
+        {
+            return;
+        }
 
         int offset = 3;
         int length = (int)Math.ceil(mObservedSamplesPerSymbol * 23) + (2 * offset);
@@ -642,6 +403,7 @@ public class P25P1SoftSymbolProcessor
         mSamplesPerSymbol = samplesPerSymbol;
         mOptimizeFineIncrement = samplesPerSymbol * .004f; //Adjust at .4%
         mObservedSamplesPerSymbol = samplesPerSymbol;
+        mMaxFineSyncTimingAdjustment = samplesPerSymbol * .2; // 1/5th of a symbol period
         mSyncOffset = mObservedSamplesPerSymbol * DIBIT_LENGTH_NID;
         mSyncOffsetForReload = (int)Math.ceil(mSyncOffset);
         mNoiseStandardDeviationThreshold = Dibit.D01_PLUS_3.getIdealPhase() * 2 / mSamplesPerSymbol * 1.2; //120% of optimal
@@ -961,20 +723,32 @@ public class P25P1SoftSymbolProcessor
         {
             return getDetectionScore() > SYNC_THRESHOLD_EQUALIZED && getDetectionScore() > getOptimizationScore();
         }
-    };
+    }
 
     /**
      * Base equalizer class
      */
     abstract class Equalizer
     {
-        private static final float MAX_BALANCE_ADJUSTMENT = 0.4f;
         private static final float BALANCE_LOOP_GAIN = 0.3f;
+        private static final float BALANCE_MAX_ADJUSTMENT = (float)(Math.PI / 8.0);
         protected boolean mInitialized = false;
         protected float mBalance = 0.0f;
         protected float mOptimizedBalance = 0.0f;
         protected float mBalanceAdjustment = 0.0f;
         protected float mGain = 1.0f;
+
+        /**
+         * On sync detection, calculate the optimal timing adjustment that achieves the highest sync correlation score or
+         * return an INVALID_SYNC_DETECTION sentinel value if the correlation score doesn't exceed the threshold.
+         *
+         * @param additionalOffset from current mBufferPointer and mSamplePoint.  This can be zero offset for the primary
+         * sync detector or a lagging offset for the lagging sync detectors.
+         * @param detectionScore from the sync detector, used to evaluate the score from the optimized timing
+         * adjustment - if the optimized score is lower than the detection score, don't do the timing adjustment.
+         * @return correction with timing adjustment or NO_OPTIMIZATION sentinel value.
+         */
+        public abstract Correction optimize(double additionalOffset, float detectionScore);
 
         /**
          * Equalize the symbol with balance and optional gain.
@@ -992,8 +766,8 @@ public class P25P1SoftSymbolProcessor
             if(mInitialized)
             {
                 mBalanceAdjustment += (symbolError * BALANCE_LOOP_GAIN);
-                mBalanceAdjustment = Math.max(mBalanceAdjustment, -MAX_BALANCE_ADJUSTMENT);
-                mBalanceAdjustment = Math.min(mBalanceAdjustment, MAX_BALANCE_ADJUSTMENT);
+                mBalanceAdjustment = Math.max(mBalanceAdjustment, -BALANCE_MAX_ADJUSTMENT);
+                mBalanceAdjustment = Math.min(mBalanceAdjustment, BALANCE_MAX_ADJUSTMENT);
                 mBalance = mOptimizedBalance + mBalanceAdjustment;
             }
         }
@@ -1172,19 +946,96 @@ public class P25P1SoftSymbolProcessor
         }
 
         /**
+         * On sync detection, calculates the optimal timing adjustment that achieves the highest sync correlation score or
+         * returns an INVALID_SYNC_DETECTION sentinel value if the correlation score doesn't exceed the threshold.
+         * @param additionalOffset from current mBufferPointer and mSamplePoint.  This can be zero offset for the primary
+         * sync detector or a lagging offset for the lagging sync detectors.
+         * @return optimized timing adjustment or NO_OPTIMIZATION sentinel value.
+         */
+        public Correction optimize(double additionalOffset, float detectionScore)
+        {
+            //Offset is the start of the first sample of the first symbol of the sync pattern calculated from the current
+            //buffer pointer and sample point which should be the final sample of the final symbol of the detected sync.
+            double offset = mBufferPointer + mSamplePoint + additionalOffset;
+
+            //Reject any sync detections where the sample:sample standard deviation exceeds the noise threshold.
+            if(mEqualizer.isNoisy(offset))
+            {
+                return INVALID_SYNC_DETECTION;
+            }
+
+            //Find the optimal symbol timing
+            double stepSize = mSamplesPerSymbol / (mFineSync ? 16.0 : 8.0); //Start at 1/8th for coarse & 1/16th for fine
+            double stepSizeMin = mOptimizeFineIncrement;
+            double adjustment = 0.0;
+
+            //In coarse sync mode, constrain max adjustment to half a symbol period so that a lagging sync detect doesn't
+            //preempt a primary sync detect prematurely and cause a significant timing correction.  So, we constrain the
+            //max correction to a half symbol period for coarse sync mode.
+            double adjustmentMax = mFineSync ? mSamplesPerSymbol : (mSamplesPerSymbol / 2.0);
+            double candidate = offset;
+
+            float scoreCenter = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
+
+            candidate = offset - stepSize;
+            float scoreLeft = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
+
+            candidate = offset + stepSize;
+            float scoreRight = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
+
+            while(stepSize > stepSizeMin && Math.abs(adjustment) <= adjustmentMax)
+            {
+                if(scoreLeft > scoreRight && scoreLeft > scoreCenter)
+                {
+                    adjustment -= stepSize;
+                    scoreRight = scoreCenter;
+                    scoreCenter = scoreLeft;
+
+                    candidate = offset + adjustment - stepSize;
+                    scoreLeft = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
+                }
+                else if(scoreRight > scoreLeft && scoreRight > scoreCenter)
+                {
+                    adjustment += stepSize;
+                    scoreLeft = scoreCenter;
+                    scoreCenter = scoreRight;
+
+                    candidate = offset + adjustment + stepSize;
+                    scoreRight = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
+                }
+                else
+                {
+                    stepSize *= 0.5f;
+
+                    if(stepSize > stepSizeMin)
+                    {
+                        candidate = offset + adjustment - stepSize;
+                        scoreLeft = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
+
+                        candidate = offset + adjustment + stepSize;
+                        scoreRight = mEqualizer.score(candidate, mObservedSamplesPerSymbol);
+                    }
+                }
+            }
+
+            //If we didn't find an optimal correlation score above the 95 threshold, return a false sync.
+            if(scoreCenter < SYNC_THRESHOLD_OPTIMIZED)
+            {
+                return INVALID_SYNC_DETECTION;
+            }
+
+            //        System.out.println("\t\t$$$ Adjustment: " + adjustment + " Additional: " + additionalOffset + " Total: " + (adjustment + additionalOffset));
+
+            return mEqualizer.getCorrection(additionalOffset, adjustment, detectionScore, scoreCenter);
+        }
+
+        /**
          * Calculates a correction update for the equalizer balance and gain when the sync pattern is detected in the
          * sample buffer, using the supplied timing correction argument.  Resamples the sync symbols and compares each
          * soft symbol to the ideal symbol phase to develop average error measurements for balance and gain.  On initial
          * sync detection, the equalizer settings are applied to the samples in the buffer allowing the symbols to be
          * resampled during coarse sync acquisition.
          */
-
-
-
-//TODO: modify getCorrection() method signature to separate the additionalOffset from the timing correction values.
-
-
-
         public Correction getCorrection(double additionalOffset, double timingCorrection, float detectionScore, float optimizationScore)
         {
             double resampleStart = mBufferPointer + mSamplePoint + timingCorrection;
@@ -1343,6 +1194,152 @@ public class P25P1SoftSymbolProcessor
      */
     class CQPSKEqualizer extends Equalizer
     {
+
+        public Correction optimize(double additionalOffset, float detectionScore)
+        {
+            if(mDebugSymbolCount == 5297)
+            {
+                int a = 0;
+            }
+            float halfSPS = (float)(mObservedSamplesPerSymbol / 2.0f);
+            double endOffset = (mBufferPointer + mSamplePoint + additionalOffset); //Any additional offset is negative
+            double startOffset = endOffset - (mObservedSamplesPerSymbol * 23);
+
+            int start = (int)Math.floor(startOffset - mObservedSamplesPerSymbol);
+            int end = (int)Math.ceil(endOffset + mObservedSamplesPerSymbol) + 2;
+            float startDelta = (float)(startOffset - start) - 0.5f;
+            float adjustment = 0.0f;
+
+            float[] derivatives = new float[end - start];
+            int derivativesPointer = 0;
+            float sample1 = mEqualizer.equalize(mBuffer[start]);
+            float sample2 = mEqualizer.equalize(mBuffer[start + 1]);
+
+            for(int x = start + 2; x < end; x++)
+            {
+                float derivative = Math.abs(sample1 - sample2);
+
+                if(derivative < 6.0f)
+                {
+                    derivatives[derivativesPointer++] = derivative;
+                }
+
+                sample1 = sample2;
+                sample2 = mEqualizer.equalize(mBuffer[x]);
+            }
+
+            float increment = 1.0f;
+            float center = startDelta;
+            float left = center - increment;
+            float right = center + increment;
+
+            float leftScore = score(derivatives, left, halfSPS);
+            float centerScore = score(derivatives, center, halfSPS);
+            float rightScore = score(derivatives, right, halfSPS);
+
+            while(increment > 0.02f && Math.abs(adjustment) < halfSPS)
+            {
+                if(leftScore > centerScore && leftScore > rightScore)
+                {
+                    right = center;
+                    rightScore = centerScore;
+                    center = left;
+                    centerScore = leftScore;
+                    left = center - increment;
+                    leftScore = score(derivatives, left, halfSPS);
+                    adjustment -= increment;
+                }
+                else if(rightScore > leftScore && rightScore > centerScore)
+                {
+                    left = center;
+                    leftScore = centerScore;
+                    center = right;
+                    centerScore = rightScore;
+                    right = center + increment;
+                    rightScore = score(derivatives, right, halfSPS);
+                    adjustment += increment;
+                }
+                else
+                {
+                    increment /= 2.0f;
+                    left = center - increment;
+                    leftScore = score(derivatives, left, halfSPS);
+                    right = center + increment;
+                    rightScore = score(derivatives, right, halfSPS);
+                }
+            }
+
+            //Final check to see if left or right score is better than center.
+            if(leftScore > centerScore)
+            {
+                adjustment -= increment;
+            }
+            else if(rightScore > centerScore)
+            {
+                adjustment += increment;
+            }
+
+            //        for(int x = 0; x < 24; x++)
+            //        {
+            //            float offset = startDelta + adjustment + (float)(x * mObservedSamplesPerSymbol) + 1; //Plus one for XCALC 1-based indexes
+            //            System.out.println("\tSymbol " + x + " Offset [+1 XCALC]:" + offset);
+            //        }
+            //        System.out.println("Derivatives " + Arrays.toString(derivatives));
+            //        System.out.println("Additional Offset: " + additionalOffset + " Adjustment: " + adjustment + " Start Offset: " + startOffset + " Start Delta: " + startDelta);
+
+            adjustment += 0.5f; //Adjust by 1/2 sample to account for samples-to-derivatives conversion.
+
+            float score = mEqualizer.score(mBufferPointer + mSamplePoint + adjustment + additionalOffset, mObservedSamplesPerSymbol);
+            return mEqualizer.getCorrection(additionalOffset, adjustment, detectionScore, score);
+        }
+
+        /**
+         * LSM derivatives scoring method.
+         * @param derivatives
+         * @param offset
+         * @param halfSPS
+         * @return
+         */
+        private static float score(float[] derivatives, float offset, float halfSPS)
+        {
+            float score = 0f;
+
+            //TODO: optimize the variable allocation and reuse
+
+            //Process 24 symbol (s) periods
+            for(int s = 0; s < 24; s++)
+            {
+                //Symbol
+                int integral = (int)Math.floor(offset);
+
+                if(integral + 1 >= derivatives.length)
+                {
+                    System.out.println("Breaking at offset: " + offset);
+                    break;
+                }
+
+                float fractional = offset - integral;
+                score -= LinearInterpolator.calculate(derivatives[integral], derivatives[integral + 1], fractional);
+
+                offset += halfSPS;
+
+                //Inter-symbol transient
+                integral = (int)Math.floor(offset);
+
+                if(integral + 1 >= derivatives.length)
+                {
+                    System.out.println("Breaking at offset: " + offset);
+                    break;
+                }
+
+                fractional = offset - integral;
+                score += LinearInterpolator.calculate(derivatives[integral], derivatives[integral + 1], fractional);
+                offset += halfSPS;
+            }
+
+            return score;
+        }
+
         /**
          * Calculates a correction update for the equalizer balance when the sync pattern is detected in the
          * sample buffer, using the supplied timing correction argument.  Resamples the sync symbols and compares each

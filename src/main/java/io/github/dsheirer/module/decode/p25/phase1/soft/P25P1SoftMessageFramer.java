@@ -125,6 +125,15 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
     }
 
     /**
+     * Indicates if there is a non-null message assembler and it is completed, but not yet dispatched.
+     * @return true if there is a complete message.
+     */
+    public boolean isComplete()
+    {
+        return mMessageAssembler != null && mMessageAssembler.isComplete();
+    }
+
+    /**
      * Dispatch the message currently in the message assembler.
      */
     private void dispatchMessage()

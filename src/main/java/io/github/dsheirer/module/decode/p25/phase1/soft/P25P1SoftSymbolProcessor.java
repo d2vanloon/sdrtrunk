@@ -84,8 +84,6 @@ public class P25P1SoftSymbolProcessor
     private int mBufferReloadThreshold;
     private int mBufferPointer;
     private int mBufferWorkspaceLength = 1024;
-    private int mPreviousMessageSymbolLength;
-    private P25P1DataUnitID mPreviousDataUnitID;
     private int mSymbolsSinceLastSync = 0;
     private final BCH_63_16_23_P25 mBCHDecoder = new BCH_63_16_23_P25();
     public static final IntField NAC_FIELD = IntField.length12(0);
@@ -221,28 +219,14 @@ public class P25P1SoftSymbolProcessor
                             validateNID(correctionCandidate);
                         }
 
+                        //Apply candidate correction values to timing and equalizer when we have a valid SYNC/NID
                         if(correctionCandidate.isValid())
                         {
-                            //Apply candidate correction values to timing and equalizer.
                             apply(correctionCandidate);
-                            mMessageFramer.syncDetected(correctionCandidate.getNAC(), correctionCandidate.getDataUnitID(), correctionCandidate.getCorrectedBitCount());
-                            mFineSync = true;
-                            mSymbolsSinceLastSync = 0;
-
-                            //Overwrite the sync symbols in the symbol delay line
-                            for(Dibit syncSymbol: SYNC_PATTERN_DIBITS)
-                            {
-                                mSymbolDelayLine.insert(syncSymbol);
-                            }
-
-//                            System.out.println(correctionCandidate + " Samples [" + mDebugSampleCount + "] Symbols [" + mDebugSymbolCount + "]");
-
-                            if(mDebugSampleCount > debugVisualizeAfterSample)
-                            {
-                                visualizeSyncDetect(0, true, "valid NID " + tag);
-                            }
                         }
-                        else if(correctionCandidate.hasHighQualityDetectionScore())
+
+                        if(correctionCandidate.isValid() || correctionCandidate.hasHighQualityDetectionScore() ||
+                          (correctionCandidate.hasHighQualityOptimizationScore() && mMessageFramer.isComplete()))
                         {
                             mMessageFramer.syncDetected(correctionCandidate.getNAC(), correctionCandidate.getDataUnitID(), correctionCandidate.getCorrectedBitCount());
                             mFineSync = true;
@@ -270,9 +254,6 @@ public class P25P1SoftSymbolProcessor
 //                                visualizeSyncDetect(0, true, "*** INVALID SYNC DETECTION *** " + tag + " OPTIMIZE SCORE:" + correctionCandidate.getOptimizationScore());
 //                            }
                         }
-
-                        mPreviousMessageSymbolLength = mSymbolsSinceLastSync;
-                        mPreviousDataUnitID = correctionCandidate.getDataUnitID();
                     }
 
                     mFineSync = mMessageFramer.isAssembling();
@@ -696,7 +677,7 @@ public class P25P1SoftSymbolProcessor
         }
 
         /**
-         * Indicates if this correction has valid timing and equalizer information.
+         * Indicates if this correction has valid timing adjustment information.
          * @return true if the timing correction is not the default (ie no timing) double max value.
          */
         public boolean hasValidTiming()
@@ -722,6 +703,15 @@ public class P25P1SoftSymbolProcessor
         public boolean hasHighQualityDetectionScore()
         {
             return getDetectionScore() > SYNC_THRESHOLD_EQUALIZED && getDetectionScore() > getOptimizationScore();
+        }
+
+        /**
+         * Indicates if the optimization score is high quality, higher than the equalization threshold.
+         * @return true if high quality
+         */
+        public boolean hasHighQualityOptimizationScore()
+        {
+            return getOptimizationScore() > SYNC_THRESHOLD_EQUALIZED;
         }
     }
 

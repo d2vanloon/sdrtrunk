@@ -158,8 +158,21 @@ public class P25P1SoftSymbolProcessor
                     mMessageFramer.receive(delayedSymbol);
                     mDibitAssembler.receive(delayedSymbol);
 
+                    //TODO: debug
+                    if(mMessageFramer.isComplete())
+                    {
+                        System.out.println("\t\tSymbols: " + mDebugSymbolCount);
+                    }
+
                     String tag = "?";
                     scorePrimary = mSyncDetector.process(softSymbol);
+
+                    //TODO: debug - why are we getting sync loss 720 bits on TSBK in LSM control channel sample
+                    // with not a good sync score??
+                    if(60930 < mDebugSymbolCount && mDebugSymbolCount < 60942)
+                    {
+                        System.out.println(mDebugSymbolCount + " Score: " + scorePrimary);
+                    }
                     correctionCandidate = INVALID_SYNC_DETECTION;
 
                     if(mFineSync)
@@ -225,8 +238,9 @@ public class P25P1SoftSymbolProcessor
                             apply(correctionCandidate);
                         }
 
-                        if(correctionCandidate.isValid() || correctionCandidate.hasHighQualityDetectionScore() ||
-                          (correctionCandidate.hasHighQualityOptimizationScore() && mMessageFramer.isComplete()))
+//                        if(correctionCandidate.isValid() || correctionCandidate.hasHighQualityDetectionScore() ||
+//                                (correctionCandidate.hasHighQualityOptimizationScore() && mMessageFramer.isComplete()))
+                        if(correctionCandidate.isValid() || correctionCandidate.hasHighQualityDetectionScore())
                         {
                             mMessageFramer.syncDetected(correctionCandidate.getNAC(), correctionCandidate.getDataUnitID(), correctionCandidate.getCorrectedBitCount());
                             mFineSync = true;
@@ -244,6 +258,10 @@ public class P25P1SoftSymbolProcessor
                             {
                                 visualizeSyncDetect(0, true, "valid NID " + tag);
                             }
+                        }
+                        else if(correctionCandidate.hasHighQualityDetectionScore() && mMessageFramer.isComplete())
+                        {
+                            System.out.println("******************************************************");
                         }
                         else
                         {

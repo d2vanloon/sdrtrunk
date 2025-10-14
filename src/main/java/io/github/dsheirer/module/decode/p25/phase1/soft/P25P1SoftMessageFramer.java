@@ -130,7 +130,7 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
      */
     public boolean isComplete()
     {
-        return mMessageAssembler != null && mMessageAssembler.isComplete();
+        return mMessageAssembler != null && mMessageAssembler.isComplete() && mStatusSymbolDibitCounter == 35;
     }
 
     /**

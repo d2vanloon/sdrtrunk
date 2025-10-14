@@ -212,7 +212,7 @@ public class PDUHeader implements IBitErrorProvider, IMessage
         sb.append(getFormat().getLabel());
         sb.append(isConfirmationRequired() ? " CONFIRMED" : " UNCONFIRMED");
         sb.append(" VENDOR:").append(getVendor().getLabel());
-        sb.append(isOutbound() ? "TO" : "FROM").append(" LLID").append(getTargetLLID());
+        sb.append(isOutbound() ? " TO" : " FROM").append(" LLID:").append(getTargetLLID());
 
         return sb.toString();
     }

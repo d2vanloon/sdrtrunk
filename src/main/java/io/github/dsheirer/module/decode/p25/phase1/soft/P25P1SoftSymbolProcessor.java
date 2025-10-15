@@ -169,10 +169,12 @@ public class P25P1SoftSymbolProcessor
 
                     //TODO: debug - why are we getting sync loss 720 bits on TSBK in LSM control channel sample
                     // with not a good sync score??
-                    if(60930 < mDebugSymbolCount && mDebugSymbolCount < 60942)
+                    if(119770 <= mDebugSymbolCount && mDebugSymbolCount <= 119799)
                     {
-                        System.out.println(mDebugSymbolCount + " Score: " + scorePrimary);
+                        mFineSync = false;
+                        System.out.println(mDebugSymbolCount + " Score: " + scorePrimary + " Framer Complete:" + mMessageFramer.isComplete() + " Assembling:" + mMessageFramer.isAssembling());
                     }
+
                     correctionCandidate = INVALID_SYNC_DETECTION;
 
                     if(mFineSync)
@@ -194,6 +196,11 @@ public class P25P1SoftSymbolProcessor
                         float softSymbolLag2 = mEqualizer.getEqualizedSymbol(mBuffer[lagIntegral2], mBuffer[lagIntegral2 + 1], lag2 - lagIntegral2);
                         float scoreLag1 = mSyncDetectorLag1.process(softSymbolLag1);
                         float scoreLag2 = mSyncDetectorLag2.process(softSymbolLag2);
+
+                        if(119798 <= mDebugSymbolCount && mDebugSymbolCount <= 119799)
+                        {
+                            System.out.println(mDebugSymbolCount + " Prim: " + scorePrimary + " Lag1: " + scoreLag1 + " Lag2: " + scoreLag2);
+                        }
 
                         if(mSymbolsSinceLastSync > 1)
                         {
@@ -720,7 +727,7 @@ public class P25P1SoftSymbolProcessor
          */
         public boolean hasHighQualityDetectionScore()
         {
-            return getDetectionScore() > SYNC_THRESHOLD_EQUALIZED && getDetectionScore() > getOptimizationScore();
+            return getDetectionScore() > SYNC_THRESHOLD_EQUALIZED;
         }
 
         /**
@@ -729,7 +736,7 @@ public class P25P1SoftSymbolProcessor
          */
         public boolean hasHighQualityOptimizationScore()
         {
-            return getOptimizationScore() > SYNC_THRESHOLD_EQUALIZED;
+            return getOptimizationScore() >= getDetectionScore() && getOptimizationScore() > SYNC_THRESHOLD_EQUALIZED;
         }
     }
 

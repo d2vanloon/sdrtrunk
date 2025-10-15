@@ -256,12 +256,11 @@ public class P25P1SoftMessageFramer implements Listener<Dibit>
     }
 
     /**
-     * Indicates if a message is being assembled.  Note: returns false when we are assembling to a PLACEHOLDER since
-     * that is a non-specific message assembly.
+     * Indicates if a message is being or about to be assembled and that message is not yet complete.
      */
     public boolean isAssembling()
     {
-        return mMessageAssembler != null || mMessageAssemblyRequired || mDibitCounter < 2;
+        return (mMessageAssembler != null && !mMessageAssembler.isComplete()) || mMessageAssemblyRequired || mDibitCounter < 2;
     }
 
     public P25P1DataUnitID getAssemblingDUID()

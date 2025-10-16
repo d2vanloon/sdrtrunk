@@ -26,7 +26,7 @@ import io.github.dsheirer.dsp.symbol.Dibit;
 import io.github.dsheirer.dsp.symbol.DibitDelayLine;
 import io.github.dsheirer.dsp.symbol.DibitToByteBufferAssembler;
 import io.github.dsheirer.edac.bch.BCH_63_16_23_P25;
-import io.github.dsheirer.log.LoggingSuppressor;
+import io.github.dsheirer.module.decode.FeedbackDecoder;
 import io.github.dsheirer.module.decode.dmr.sync.visualizer.SyncResultsViewer;
 import io.github.dsheirer.module.decode.p25.phase1.Modulation;
 import io.github.dsheirer.module.decode.p25.phase1.P25P1DataUnitID;
@@ -38,6 +38,8 @@ import java.nio.ByteBuffer;
 import java.text.DecimalFormat;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
+
+import io.github.dsheirer.source.SourceEvent;
 import org.apache.commons.math3.stat.descriptive.moment.StandardDeviation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,79 +47,72 @@ import org.slf4j.LoggerFactory;
 public class P25P1SoftSymbolProcessor
 {
     private static final Logger LOGGER = LoggerFactory.getLogger(P25P1SoftSymbolProcessor.class);
-    private static final LoggingSuppressor LOGGING_SUPPRESSOR = new LoggingSuppressor(LOGGER);
-    private static final int DIBIT_LENGTH_NID = 33; //32 dibits (64 bits) +1 status
-    private static final int DIBIT_LENGTH_SYNC = 24;
-    private static final Correction INVALID_SYNC_DETECTION = new Correction(0d, Double.MAX_VALUE, 0f, 0f, 0f, 0f, 0);
-    private static final float IDEAL_PLUS_3_SYMBOL = (float)((Math.PI / 4) * 3);
-    private static final float SOFT_SYMBOL_MAX_POSITIVE_PHASE = 3.5f;
-    private static final float SOFT_SYMBOL_MAX_NEGATIVE_PHASE = -3.5f;
+    private static final DecimalFormat DF = new DecimalFormat(" 0.000000;-0.000000");
+    private static final float EQUALIZER_LOOP_GAIN = 0.25f;
+    private static final float EQUALIZER_MAXIMUM_GAIN = 1.35f;
+    private static final float EQUALIZER_RECALIBRATE_THRESHOLD = (float)(Math.PI / 8.0);
+    private static final float HALF_PI = (float)(Math.PI / 2.0);
     private static final float SOFT_SYMBOL_QUADRANT_BOUNDARY = (float)(Math.PI / 2.0);
+    private static final float SYMBOL_TIMING_GAIN = 0.25f;
     private static final float SYNC_THRESHOLD_DETECTION = 60;
     private static final float SYNC_THRESHOLD_OPTIMIZED = 80;
     private static final float SYNC_THRESHOLD_EQUALIZED = 110;
-    private static final float SYMBOL_TIMING_GAIN = 0.25f;
-    private static final float EQUALIZER_LOOP_GAIN = 0.25f;
-    private static final float EQUALIZER_RECALIBRATE_THRESHOLD = (float)(Math.PI / 8.0);
-    private static final float EQUALIZER_MAXIMUM_GAIN = 1.35f;
-    private static final float SAMPLES_PER_SYMBOL_ALLOWABLE_DEVIATION = 0.005f; //.5%
     private static final float TWO_PI = (float)(Math.PI * 2.0);
     private static final float[] SYNC_PATTERN_SYMBOLS = P25P1SyncDetector.syncPatternToSymbols();
+    private static final int BUFFER_WORKSPACE_LENGTH = 1024;
+    private static final int DIBIT_LENGTH_NID = 33; //32 dibits (64 bits) +1 status
+    private static final int DIBIT_LENGTH_SYNC = 24;
+    private static final Correction INVALID_SYNC_DETECTION = new Correction(0d, Double.MAX_VALUE, 0f, 0f, 0f, 0f, 0);
     private static final Dibit[] SYNC_PATTERN_DIBITS = P25P1SyncDetector.syncPatternToDibits();
-    private P25P1SoftSyncDetector mSyncDetector = P25P1SoftSyncDetectorFactory.getDetector();
-    private P25P1SoftSyncDetector mSyncDetectorLag1 = P25P1SoftSyncDetectorFactory.getDetector();
-    private P25P1SoftSyncDetector mSyncDetectorLag2 = P25P1SoftSyncDetectorFactory.getDetector();
-    private DibitToByteBufferAssembler mDibitAssembler = new DibitToByteBufferAssembler(300);
-    private P25P1SoftMessageFramer mMessageFramer;
-    private DibitDelayLine mSymbolDelayLine = new DibitDelayLine(DIBIT_LENGTH_SYNC);
+    private static final IntField NAC_FIELD = IntField.length12(0);
+    private static final IntField DUID_FIELD = IntField.length4(12);
+
     private boolean mFineSync = false;
+    private double mMaxFineSyncTimingAdjustment;
+    private double mNoiseStandardDeviationThreshold;
+    private double mObservedSamplesPerSymbol;
+    private double mSamplePoint;
+    private double mSamplesPerSymbol;
     private float mLaggingSyncOffset1;
     private float mLaggingSyncOffset2;
-    private double mSamplesPerSymbol;
-    private double mObservedSamplesPerSymbol;
-    private double mMaxFineSyncTimingAdjustment;
-    private double mSyncOffset;
-    private int mSyncOffsetForReload;
-    private double mSamplePoint;
+    private float mOptimizeFineIncrement;
     private float[] mBuffer;
-    private int mBufferLoadPointer;
-    private int mBufferReloadThreshold;
     private int mBufferPointer;
-    private int mBufferWorkspaceLength = 1024;
-    private int mSymbolsSinceLastSync = 0;
-    private final BCH_63_16_23_P25 mBCHDecoder = new BCH_63_16_23_P25();
-    public static final IntField NAC_FIELD = IntField.length12(0);
-    public static final IntField DUID_FIELD = IntField.length4(12);
-    private NACTracker mNACTracker = new NACTracker();
+    private int mBufferReloadThreshold;
     private int mDebugSymbolCount;
+    private int mSymbolsSinceLastSync = 0;
     private long mDebugSampleCount = 0;
     private long mDebugSymbolCountLastDetect = 0;
-    private double mNoiseStandardDeviationThreshold;
-    private float mOptimizeFineIncrement;
     private SyncResultsViewer mSyncResultsViewer;
-    private static final DecimalFormat DF = new DecimalFormat(" 0.000000;-0.000000");
-    private Modulation mModulation;
-    private Equalizer mEqualizer;
+    private final BCH_63_16_23_P25 mBCHDecoder = new BCH_63_16_23_P25();
+    private final DibitDelayLine mSymbolDelayLine = new DibitDelayLine(DIBIT_LENGTH_SYNC);
+    private final DibitToByteBufferAssembler mDibitAssembler = new DibitToByteBufferAssembler(300);
+    private final Equalizer mEqualizer;
+    private final FeedbackDecoder mFrequencyErrorListener;
+    private final NACTracker mNACTracker = new NACTracker();
+    private final P25P1SoftMessageFramer mMessageFramer;
+    private final P25P1SoftSyncDetector mSyncDetector = P25P1SoftSyncDetectorFactory.getDetector();
+    private final P25P1SoftSyncDetector mSyncDetectorLag1 = P25P1SoftSyncDetectorFactory.getDetector();
+    private final P25P1SoftSyncDetector mSyncDetectorLag2 = P25P1SoftSyncDetectorFactory.getDetector();
 
     /**
      * Constructs an instance
      * @param messageFramer to receive symbol decisions (dibits) and sync notifications.
      */
-    public P25P1SoftSymbolProcessor(P25P1SoftMessageFramer messageFramer, Modulation modulation)
+    public P25P1SoftSymbolProcessor(P25P1SoftMessageFramer messageFramer, Modulation modulation, FeedbackDecoder frequencyErrorListener)
     {
         mMessageFramer = messageFramer;
-        mModulation = modulation;
-        mEqualizer = (mModulation == Modulation.C4FM ? new C4FMEqualizer() : new CQPSKEqualizer());
+        mEqualizer = (modulation == Modulation.C4FM ? new C4FMEqualizer() : new CQPSKEqualizer());
+        mFrequencyErrorListener = frequencyErrorListener;
     }
 
     /**
      * Primary input method for receiving a stream of demodulated samples to process into symbols.
      * @param samples to process
      */
-    public boolean receive(float[] samples)
+    public void receive(float[] samples)
     {
         int debugVisualizeAfterSample = 0;
-        boolean debugReturn = false;
         int samplesPointer = 0;
         float softSymbol, scorePrimary;
         Dibit delayedSymbol;
@@ -129,7 +124,7 @@ public class P25P1SoftSymbolProcessor
             if(mBufferPointer >= mBufferReloadThreshold)
             {
                 //Do reload
-                int copyLength = Math.min(mBufferWorkspaceLength, samples.length - samplesPointer);
+                int copyLength = Math.min(BUFFER_WORKSPACE_LENGTH, samples.length - samplesPointer);
                 System.arraycopy(mBuffer, copyLength, mBuffer, 0, mBuffer.length - copyLength);
                 System.arraycopy(samples, samplesPointer, mBuffer, mBuffer.length - copyLength, copyLength);
                 samplesPointer += copyLength;
@@ -150,7 +145,7 @@ public class P25P1SoftSymbolProcessor
                     softSymbol = mEqualizer.getEqualizedSymbol(mBuffer[mBufferPointer], mBuffer[mBufferPointer + 1], mSamplePoint);
 
                     //TODO: comment this code out after we're finished with debug
-//                    getSyncResultsViewer().symbol(softSymbol);
+                    getSyncResultsViewer().symbol(softSymbol);
 
                     Dibit symbol = toSymbol(softSymbol);
                     mEqualizer.adjust(symbol.getIdealPhase() - softSymbol);
@@ -243,6 +238,10 @@ public class P25P1SoftSymbolProcessor
                         if(correctionCandidate.isValid())
                         {
                             apply(correctionCandidate);
+
+                            //broadcast equalizer balance as the current frequency offset
+                            long frequencyOffset = (long)(mEqualizer.balance() / HALF_PI * 1200.0f);
+                            mFrequencyErrorListener.broadcast(SourceEvent.frequencyErrorMeasurementSyncLocked(frequencyOffset, null));
                         }
 
 //                        if(correctionCandidate.isValid() || correctionCandidate.hasHighQualityDetectionScore() ||
@@ -288,8 +287,6 @@ public class P25P1SoftSymbolProcessor
                 }
             }
         }
-
-        return debugReturn;
     }
 
     /**
@@ -330,10 +327,10 @@ public class P25P1SoftSymbolProcessor
      */
     public void visualizeSyncDetect(float score, boolean primary, String tag)
     {
-        if(true)
-        {
-            return;
-        }
+//        if(true)
+//        {
+//            return;
+//        }
 
         int offset = 3;
         int length = (int)Math.ceil(mObservedSamplesPerSymbol * 23) + (2 * offset);
@@ -410,15 +407,12 @@ public class P25P1SoftSymbolProcessor
         mOptimizeFineIncrement = samplesPerSymbol * .004f; //Adjust at .4%
         mObservedSamplesPerSymbol = samplesPerSymbol;
         mMaxFineSyncTimingAdjustment = samplesPerSymbol * .2; // 1/5th of a symbol period
-        mSyncOffset = mObservedSamplesPerSymbol * DIBIT_LENGTH_NID;
-        mSyncOffsetForReload = (int)Math.ceil(mSyncOffset);
         mNoiseStandardDeviationThreshold = Dibit.D01_PLUS_3.getIdealPhase() * 2 / mSamplesPerSymbol * 1.2; //120% of optimal
         mSamplePoint = samplesPerSymbol;
         mLaggingSyncOffset1 = samplesPerSymbol / 3;
         mLaggingSyncOffset2 = mLaggingSyncOffset1 * 2;
-        int bufferLength = mBufferWorkspaceLength + (int)(Math.ceil((DIBIT_LENGTH_SYNC + DIBIT_LENGTH_NID + 2) * samplesPerSymbol));
+        int bufferLength = BUFFER_WORKSPACE_LENGTH + (int)(Math.ceil((DIBIT_LENGTH_SYNC + DIBIT_LENGTH_NID + 2) * samplesPerSymbol));
         mBuffer = new float[bufferLength];
-//        mBufferLoadPointer = (int)Math.ceil(DIBIT_LENGTH_PROTECTED_REGION * samplesPerSymbol);
         mBufferReloadThreshold = mBuffer.length - (int)Math.ceil(samplesPerSymbol * (DIBIT_LENGTH_NID + 1));
         mBufferPointer = mBufferReloadThreshold;
     }

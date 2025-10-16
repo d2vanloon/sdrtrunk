@@ -30,6 +30,7 @@ import io.github.dsheirer.message.IMessage;
 import io.github.dsheirer.message.SyncLossMessage;
 import io.github.dsheirer.module.decode.Decoder;
 import io.github.dsheirer.module.decode.DecoderType;
+import io.github.dsheirer.module.decode.FeedbackDecoder;
 import io.github.dsheirer.module.decode.dmr.message.DMRBurst;
 import io.github.dsheirer.module.decode.dmr.message.data.DataMessageWithLinkControl;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.LCMessage;
@@ -64,7 +65,7 @@ import org.slf4j.LoggerFactory;
  * APCO25 Phase 1 decoder.  Demodulates a complex baseband (I/Q) sample stream with sync detection and message framing.
  * Registered message listener receives the detected and framed messages.
  */
-public class P25P1Decoder extends Decoder implements IByteBufferProvider, IComplexSamplesListener, ISourceEventListener,
+public class P25P1Decoder extends FeedbackDecoder implements IByteBufferProvider, IComplexSamplesListener, ISourceEventListener,
         ISourceEventProvider, Listener<ComplexSamples>
 {
     private static final Logger LOGGER = LoggerFactory.getLogger(P25P1Decoder.class);
@@ -88,7 +89,8 @@ public class P25P1Decoder extends Decoder implements IByteBufferProvider, ICompl
     public P25P1Decoder(DecodeConfigP25Phase1 config)
     {
         mMessageProcessor.setMessageListener(getMessageListener());
-        mSymbolProcessor = new P25P1SoftSymbolProcessor(mMessageFramer, config.getModulation());    }
+        mSymbolProcessor = new P25P1SoftSymbolProcessor(mMessageFramer, config.getModulation(), this);
+    }
 
     /**
      * Sets the sample rate and configures internal decoder components.

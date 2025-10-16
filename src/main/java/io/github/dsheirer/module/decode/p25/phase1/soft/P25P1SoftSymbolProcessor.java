@@ -159,17 +159,17 @@ public class P25P1SoftSymbolProcessor
                     mDibitAssembler.receive(delayedSymbol);
 
                     //TODO: debug
-                    if(mMessageFramer.isComplete())
-                    {
-                        System.out.println("\t\tSymbols: " + mDebugSymbolCount);
-                    }
+//                    if(mMessageFramer.isComplete())
+//                    {
+//                        System.out.println("\t\tSymbols: " + mDebugSymbolCount);
+//                    }
 
                     String tag = "?";
                     scorePrimary = mSyncDetector.process(softSymbol);
 
                     //TODO: debug - why are we getting sync loss 720 bits on TSBK in LSM control channel sample
                     // with not a good sync score??
-                    if(119770 <= mDebugSymbolCount && mDebugSymbolCount <= 119799)
+                    if(42578 <= mDebugSymbolCount && mDebugSymbolCount <= 42578)
                     {
                         mFineSync = false;
                         System.out.println(mDebugSymbolCount + " Score: " + scorePrimary + " Framer Complete:" + mMessageFramer.isComplete() + " Assembling:" + mMessageFramer.isAssembling());

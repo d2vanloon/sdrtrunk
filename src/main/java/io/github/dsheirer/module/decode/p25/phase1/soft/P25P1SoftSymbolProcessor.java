@@ -34,12 +34,11 @@ import io.github.dsheirer.module.decode.p25.phase1.sync.P25P1SoftSyncDetector;
 import io.github.dsheirer.module.decode.p25.phase1.sync.P25P1SoftSyncDetectorFactory;
 import io.github.dsheirer.module.decode.p25.phase1.sync.P25P1SyncDetector;
 import io.github.dsheirer.sample.Listener;
+import io.github.dsheirer.source.SourceEvent;
 import java.nio.ByteBuffer;
 import java.text.DecimalFormat;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
-
-import io.github.dsheirer.source.SourceEvent;
 import org.apache.commons.math3.stat.descriptive.moment.StandardDeviation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -88,7 +87,7 @@ public class P25P1SoftSymbolProcessor
     private final DibitDelayLine mSymbolDelayLine = new DibitDelayLine(DIBIT_LENGTH_SYNC);
     private final DibitToByteBufferAssembler mDibitAssembler = new DibitToByteBufferAssembler(300);
     private final Equalizer mEqualizer;
-    private final FeedbackDecoder mFrequencyErrorListener;
+    private final FeedbackDecoder mFeedbackDecoder;
     private final NACTracker mNACTracker = new NACTracker();
     private final P25P1SoftMessageFramer mMessageFramer;
     private final P25P1SoftSyncDetector mSyncDetector = P25P1SoftSyncDetectorFactory.getDetector();
@@ -99,11 +98,11 @@ public class P25P1SoftSymbolProcessor
      * Constructs an instance
      * @param messageFramer to receive symbol decisions (dibits) and sync notifications.
      */
-    public P25P1SoftSymbolProcessor(P25P1SoftMessageFramer messageFramer, Modulation modulation, FeedbackDecoder frequencyErrorListener)
+    public P25P1SoftSymbolProcessor(P25P1SoftMessageFramer messageFramer, Modulation modulation, FeedbackDecoder feedbackDecoder)
     {
         mMessageFramer = messageFramer;
         mEqualizer = (modulation == Modulation.C4FM ? new C4FMEqualizer() : new CQPSKEqualizer());
-        mFrequencyErrorListener = frequencyErrorListener;
+        mFeedbackDecoder = feedbackDecoder;
     }
 
     /**
@@ -145,7 +144,10 @@ public class P25P1SoftSymbolProcessor
                     softSymbol = mEqualizer.getEqualizedSymbol(mBuffer[mBufferPointer], mBuffer[mBufferPointer + 1], mSamplePoint);
 
                     //TODO: comment this code out after we're finished with debug
-                    getSyncResultsViewer().symbol(softSymbol);
+//                    getSyncResultsViewer().symbol(softSymbol);
+
+                    //Broadcast the decoded soft symbol to an optionally registered listener (ie Symbol view in channel panel).
+                    mFeedbackDecoder.broadcast(softSymbol);
 
                     Dibit symbol = toSymbol(softSymbol);
                     mEqualizer.adjust(symbol.getIdealPhase() - softSymbol);
@@ -241,7 +243,7 @@ public class P25P1SoftSymbolProcessor
 
                             //broadcast equalizer balance as the current frequency offset
                             long frequencyOffset = (long)(mEqualizer.balance() / HALF_PI * 1200.0f);
-                            mFrequencyErrorListener.broadcast(SourceEvent.frequencyErrorMeasurementSyncLocked(frequencyOffset, null));
+                            mFeedbackDecoder.broadcast(SourceEvent.frequencyErrorMeasurementSyncLocked(frequencyOffset, null));
                         }
 
 //                        if(correctionCandidate.isValid() || correctionCandidate.hasHighQualityDetectionScore() ||
@@ -327,10 +329,10 @@ public class P25P1SoftSymbolProcessor
      */
     public void visualizeSyncDetect(float score, boolean primary, String tag)
     {
-//        if(true)
-//        {
-//            return;
-//        }
+        if(true)
+        {
+            return;
+        }
 
         int offset = 3;
         int length = (int)Math.ceil(mObservedSamplesPerSymbol * 23) + (2 * offset);
@@ -740,7 +742,7 @@ public class P25P1SoftSymbolProcessor
     abstract class Equalizer
     {
         private static final float BALANCE_LOOP_GAIN = 0.3f;
-        private static final float BALANCE_MAX_ADJUSTMENT = (float)(Math.PI / 8.0);
+        private static final float BALANCE_MAX_ADJUSTMENT = (float)(Math.PI / 6.0);
         protected boolean mInitialized = false;
         protected float mBalance = 0.0f;
         protected float mOptimizedBalance = 0.0f;

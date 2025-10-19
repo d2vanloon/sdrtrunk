@@ -23,7 +23,9 @@ import io.github.dsheirer.controller.channel.Channel;
 import io.github.dsheirer.dsp.filter.channelizer.PolyphaseChannelSource;
 import io.github.dsheirer.gui.power.SignalPowerView;
 import io.github.dsheirer.gui.squelch.NoiseSquelchView;
+import io.github.dsheirer.gui.symbol.SymbolView;
 import io.github.dsheirer.module.ProcessingChain;
+import io.github.dsheirer.module.decode.FeedbackDecoder;
 import io.github.dsheirer.module.decode.PrimaryDecoder;
 import io.github.dsheirer.module.decode.am.AMDecoder;
 import io.github.dsheirer.module.decode.nbfm.NBFMDecoder;
@@ -86,7 +88,9 @@ public class ChannelSpectrumPanel extends JPanel implements Listener<ProcessingC
     private boolean mDftProcessing = false;
     private final NoiseSquelchView mNoiseSquelchView;
     private final SignalPowerView mSignalPowerView;
+    private final SymbolView mSymbolView = new SymbolView();
     private final JFXPanel mNoiseSquelchPanel;
+    private final JFXPanel mSymbolPanel;
     private JSplitPane mSplitPane;
 
     /**
@@ -194,11 +198,17 @@ public class ChannelSpectrumPanel extends JPanel implements Listener<ProcessingC
         fftPanel.add(layeredPanel);
 
         mNoiseSquelchPanel = new JFXPanel();
+        mSymbolPanel = new JFXPanel();
 
         //Spin noise squelch panel construction off onto the JavafX UI thread.
         Platform.runLater(() -> {
             Scene scene = new Scene(mNoiseSquelchView);
             mNoiseSquelchPanel.setScene(scene);
+            Scene scene2 = new Scene(mSymbolView);
+            scene2.getStylesheets().add(getClass().getResource("/sdrtrunk_style.css").toExternalForm());
+//            scene2.getStylesheets().add("chartStyle.css");
+
+            mSymbolPanel.setScene(scene2);
         });
 
         mSplitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
@@ -229,6 +239,7 @@ public class ChannelSpectrumPanel extends JPanel implements Listener<ProcessingC
         mPanelVisible = visible;
         updateFFTProcessing();
         mNoiseSquelchView.setShowing(visible);
+        mSymbolView.setShowing(visible);
     }
 
     /**
@@ -321,10 +332,12 @@ public class ChannelSpectrumPanel extends JPanel implements Listener<ProcessingC
     @Override
     public void receive(ProcessingChain processingChain)
     {
-        //Disconnect the FFT panel
+        //Disconnect the previous processing chain.
         if(mProcessingChain != null)
         {
             mNoiseSquelchView.setController(null);
+            mSignalPowerView.setProcessingChain(null);
+            mSymbolView.removeSymbolProvider();
             mProcessingChain.removeSourceEventListener(mSourceEventProcessor);
             mProcessingChain.removeModule(mSampleStreamTapModule);
         }
@@ -341,34 +354,19 @@ public class ChannelSpectrumPanel extends JPanel implements Listener<ProcessingC
             PrimaryDecoder primaryDecoder = mProcessingChain.getPrimaryDecoder();
             if(primaryDecoder instanceof NBFMDecoder nbfmDecoder)
             {
-                Component rightComponent = mSplitPane.getRightComponent();
-
-                if(rightComponent != mNoiseSquelchPanel)
-                {
-                    mSplitPane.remove(rightComponent);
-                    mSplitPane.setRightComponent(mNoiseSquelchPanel);
-                }
-
+                setRightComponent(mNoiseSquelchPanel);
                 mNoiseSquelchView.setController(nbfmDecoder);
-                mSignalPowerView.setProcessingChain(null);
             }
             else if(primaryDecoder instanceof AMDecoder)
             {
-                Component rightComponent = mSplitPane.getRightComponent();
-
-                if(rightComponent != mSignalPowerView)
-                {
-                    mSplitPane.remove(rightComponent);
-                    mSplitPane.setRightComponent(mSignalPowerView);
-                }
-
-                mNoiseSquelchView.setController(null);
+                setRightComponent(mSignalPowerView);
                 mSignalPowerView.setProcessingChain(mProcessingChain);
             }
-            else
+            else if(primaryDecoder instanceof FeedbackDecoder feedbackDecoder)
             {
-                mNoiseSquelchView.setController(null);
-                mSignalPowerView.setProcessingChain(null);
+                setRightComponent(mSymbolPanel);
+                mSymbolView.setSymbolProvider(feedbackDecoder);
+                mSymbolView.setProtocol(primaryDecoder.getDecoderType().getProtocol());
             }
 
             mProcessingChain.addModule(mSampleStreamTapModule);
@@ -392,13 +390,23 @@ public class ChannelSpectrumPanel extends JPanel implements Listener<ProcessingC
                 }
             }
         }
-        else
-        {
-            mNoiseSquelchView.setController(null);
-            mSignalPowerView.setProcessingChain(null);
-        }
 
         updateFFTProcessing();
+    }
+
+    /**
+     * Shows the component on the right side of the split pane.
+     * @param component to show.
+     */
+    private void setRightComponent(Component component)
+    {
+        Component rightComponent = mSplitPane.getRightComponent();
+
+        if(rightComponent != component)
+        {
+            mSplitPane.remove(rightComponent);
+            mSplitPane.setRightComponent(component);
+        }
     }
 
 

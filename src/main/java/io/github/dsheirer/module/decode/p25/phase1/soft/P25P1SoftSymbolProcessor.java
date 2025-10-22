@@ -47,12 +47,13 @@ public class P25P1SoftSymbolProcessor
 {
     private static final Logger LOGGER = LoggerFactory.getLogger(P25P1SoftSymbolProcessor.class);
     private static final DecimalFormat DF = new DecimalFormat(" 0.000000;-0.000000");
-    private static final float EQUALIZER_LOOP_GAIN = 0.25f;
+    private static final DecimalFormat DF2 = new DecimalFormat(" 0.00;-0.00");
+    private static final double SYMBOL_TIMING_ADJUSTMENT = 0.1d;
+    private static final float EQUALIZER_LOOP_GAIN = 0.15f;
     private static final float EQUALIZER_MAXIMUM_GAIN = 1.35f;
     private static final float EQUALIZER_RECALIBRATE_THRESHOLD = (float)(Math.PI / 8.0);
     private static final float HALF_PI = (float)(Math.PI / 2.0);
     private static final float SOFT_SYMBOL_QUADRANT_BOUNDARY = (float)(Math.PI / 2.0);
-    private static final float SYMBOL_TIMING_GAIN = 0.25f;
     private static final float SYNC_THRESHOLD_DETECTION = 60;
     private static final float SYNC_THRESHOLD_OPTIMIZED = 80;
     private static final float SYNC_THRESHOLD_EQUALIZED = 110;
@@ -71,6 +72,10 @@ public class P25P1SoftSymbolProcessor
     private double mNoiseStandardDeviationThreshold;
     private double mObservedSamplesPerSymbol;
     private double mSamplePoint;
+
+    //TODO: experiment - can we adjust the sample point at each symbol, while retaining the sync-optimized symbol timing value?
+    private double mSamplePointAdjustment;
+    private double mSamplePointAdjustmentMax;
     private double mSamplesPerSymbol;
     private float mLaggingSyncOffset1;
     private float mLaggingSyncOffset2;
@@ -144,13 +149,14 @@ public class P25P1SoftSymbolProcessor
                     softSymbol = mEqualizer.getEqualizedSymbol(mBuffer[mBufferPointer], mBuffer[mBufferPointer + 1], mSamplePoint);
 
                     //TODO: comment this code out after we're finished with debug
-//                    getSyncResultsViewer().symbol(softSymbol);
+                    getSyncResultsViewer().symbol(softSymbol);
 
                     //Broadcast the decoded soft symbol to an optionally registered listener (ie Symbol view in channel panel).
                     mFeedbackDecoder.broadcast(softSymbol);
 
                     Dibit symbol = toSymbol(softSymbol);
-                    mEqualizer.adjust(symbol.getIdealPhase() - softSymbol);
+
+                    mEqualizer.adjust(softSymbol, symbol);
                     delayedSymbol = mSymbolDelayLine.insert(symbol);
                     mMessageFramer.receive(delayedSymbol);
                     mDibitAssembler.receive(delayedSymbol);
@@ -260,7 +266,7 @@ public class P25P1SoftSymbolProcessor
                                 mSymbolDelayLine.insert(syncSymbol);
                             }
 
-//                            System.out.println(correctionCandidate + " Samples [" + mDebugSampleCount + "] Symbols [" + mDebugSymbolCount + "]");
+                            System.out.println(correctionCandidate + " Samples [" + mDebugSampleCount + "] Symbols [" + mDebugSymbolCount + "]");
 
                             if(mDebugSampleCount > debugVisualizeAfterSample)
                             {
@@ -280,6 +286,11 @@ public class P25P1SoftSymbolProcessor
 //                                visualizeSyncDetect(0, true, "*** INVALID SYNC DETECTION *** " + tag + " OPTIMIZE SCORE:" + correctionCandidate.getOptimizationScore());
 //                            }
                         }
+                    }
+
+                    if(mDebugSymbolCount > 300 && mDebugSymbolCount % 24 == 0)
+                    {
+                        visualizeSymbols();
                     }
 
                     mFineSync = mMessageFramer.isAssembling();
@@ -309,6 +320,9 @@ public class P25P1SoftSymbolProcessor
             mSamplePoint += correction.getTimingCorrection();
         }
 
+        //Reset the sample point intra-sync adjustment value.
+        mSamplePointAdjustment = 0;
+
         mEqualizer.apply(correction);
     }
 
@@ -329,10 +343,10 @@ public class P25P1SoftSymbolProcessor
      */
     public void visualizeSyncDetect(float score, boolean primary, String tag)
     {
-        if(true)
-        {
-            return;
-        }
+//        if(true)
+//        {
+//            return;
+//        }
 
         int offset = 3;
         int length = (int)Math.ceil(mObservedSamplesPerSymbol * 23) + (2 * offset);
@@ -383,6 +397,65 @@ public class P25P1SoftSymbolProcessor
     }
 
     /**
+     * Debug method to visualize the symbol decisions
+     */
+    public void visualizeSymbols()
+    {
+        if(!mEqualizer.isInitialized())
+        {
+            return;
+        }
+
+        int offset = 3;
+        int length = (int)Math.ceil(mObservedSamplesPerSymbol * 23) + (2 * offset);
+        int end = mBufferPointer + offset;
+        int start = end - length;
+        float[] symbols = new float[24];
+        float[] decisions = new float[24];
+        float[] samples = Arrays.copyOfRange(mBuffer, start, end);
+        for(int i = 0; i < samples.length; i++)
+        {
+            samples[i] = mEqualizer.equalize(samples[i]);
+        }
+
+        double symbolPointer = mBufferPointer + mSamplePoint - (mObservedSamplesPerSymbol * 23);
+        int symbolIntegral = (int)Math.floor(symbolPointer);
+        double mu = symbolPointer - symbolIntegral;
+
+        for(int x = 0; x < 24; x++)
+        {
+            symbols[x] = mEqualizer.getEqualizedSymbol(mBuffer[symbolIntegral], mBuffer[symbolIntegral + 1], mu);
+            decisions[x] = toSymbol(symbols[x]).getIdealPhase();
+            symbolPointer += mObservedSamplesPerSymbol;
+            symbolIntegral = (int)Math.floor(symbolPointer);
+            mu = symbolPointer - symbolIntegral;
+        }
+
+        float[] syncIntervals = new float[24];
+        int adjust = mBufferPointer - length + offset;
+        double pointer = mBufferPointer + mSamplePoint - adjust;
+
+        for(int x = 23; x >= 0; x--)
+        {
+            syncIntervals[x] = (float)pointer;
+            pointer -= mObservedSamplesPerSymbol;
+        }
+
+        CountDownLatch countDownLatch = new CountDownLatch(1);
+        getSyncResultsViewer().receive(symbols, decisions, samples, syncIntervals, mEqualizer.balance(), mEqualizer.gain(),
+                "Symbol Decisions", countDownLatch);
+
+        try
+        {
+            countDownLatch.await();
+        }
+        catch(InterruptedException e)
+        {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
      * Registers the listener to receive demodulated bit stream buffers.
      * @param listener to register
      */
@@ -411,6 +484,7 @@ public class P25P1SoftSymbolProcessor
         mMaxFineSyncTimingAdjustment = samplesPerSymbol * .2; // 1/5th of a symbol period
         mNoiseStandardDeviationThreshold = Dibit.D01_PLUS_3.getIdealPhase() * 2 / mSamplesPerSymbol * 1.2; //120% of optimal
         mSamplePoint = samplesPerSymbol;
+        mSamplePointAdjustmentMax = samplesPerSymbol / 2;
         mLaggingSyncOffset1 = samplesPerSymbol / 3;
         mLaggingSyncOffset2 = mLaggingSyncOffset1 * 2;
         int bufferLength = BUFFER_WORKSPACE_LENGTH + (int)(Math.ceil((DIBIT_LENGTH_SYNC + DIBIT_LENGTH_NID + 2) * samplesPerSymbol));
@@ -741,8 +815,8 @@ public class P25P1SoftSymbolProcessor
      */
     abstract class Equalizer
     {
-        private static final float BALANCE_LOOP_GAIN = 0.3f;
-        private static final float BALANCE_MAX_ADJUSTMENT = (float)(Math.PI / 6.0);
+        protected static final float BALANCE_LOOP_GAIN = 0.3f;
+        protected static final float BALANCE_MAX_ADJUSTMENT = (float)(Math.PI / 6.0);
         protected boolean mInitialized = false;
         protected float mBalance = 0.0f;
         protected float mOptimizedBalance = 0.0f;
@@ -768,20 +842,7 @@ public class P25P1SoftSymbolProcessor
          */
         public abstract float equalize(float symbol);
 
-        /**
-         * Adjusts the symbol balance from the symbol error to address multi-path and fading between sync periods.
-         * @param symbolError calculated from the decoded symbol.
-         */
-        public void adjust(float symbolError)
-        {
-            if(mInitialized)
-            {
-                mBalanceAdjustment += (symbolError * BALANCE_LOOP_GAIN);
-                mBalanceAdjustment = Math.max(mBalanceAdjustment, -BALANCE_MAX_ADJUSTMENT);
-                mBalanceAdjustment = Math.min(mBalanceAdjustment, BALANCE_MAX_ADJUSTMENT);
-                mBalance = mOptimizedBalance + mBalanceAdjustment;
-            }
-        }
+        public abstract void adjust(float softSymbol, Dibit symbolDecision);
 
         /**
          * Equalizes both samples with optional phase wrap detection and returns the interpolated value at the mu offset.
@@ -954,6 +1015,52 @@ public class P25P1SoftSymbolProcessor
         public float equalize(float symbol)
         {
             return (symbol + mBalance) * mGain;
+        }
+
+        /**
+         * Adjusts the symbol balance from the symbol error to address multi-path and fading between sync periods.
+         */
+        public void adjust(float softSymbol, Dibit symbol)
+        {
+            double adjustment = 0;
+
+            if(softSymbol < symbol.getIdealPhase())
+            {
+                if(mBuffer[mBufferPointer] > mBuffer[mBufferPointer + 1])
+                {
+                    adjustment = -SYMBOL_TIMING_ADJUSTMENT;
+                }
+                else
+                {
+                    adjustment = SYMBOL_TIMING_ADJUSTMENT;
+                }
+            }
+            else
+            {
+                if(mBuffer[mBufferPointer] > mBuffer[mBufferPointer + 1])
+                {
+                    adjustment = SYMBOL_TIMING_ADJUSTMENT;
+                }
+                else
+                {
+                    adjustment = -SYMBOL_TIMING_ADJUSTMENT;
+                }
+            }
+
+            if(Math.abs(mSamplePointAdjustment + adjustment) <= mSamplePointAdjustmentMax)
+            {
+//                System.out.println("Timing Adjustment [" + DF2.format(mSamplePointAdjustment) + "] Adjusted: " + DF2.format(adjustment));
+                mSamplePointAdjustment += adjustment;
+                mSamplePoint += adjustment;
+            }
+
+            //            if(mInitialized)
+//            {
+//                mBalanceAdjustment += (symbol.getIdealPhase() - softSymbol) * BALANCE_LOOP_GAIN;
+//                mBalanceAdjustment = Math.max(mBalanceAdjustment, -BALANCE_MAX_ADJUSTMENT);
+//                mBalanceAdjustment = Math.min(mBalanceAdjustment, BALANCE_MAX_ADJUSTMENT);
+//                mBalance = mOptimizedBalance + mBalanceAdjustment;
+//            }
         }
 
         /**
@@ -1205,6 +1312,52 @@ public class P25P1SoftSymbolProcessor
      */
     class CQPSKEqualizer extends Equalizer
     {
+        /**
+         * Adjusts the symbol balance from the symbol error to address multi-path and fading between sync periods.
+         */
+        public void adjust(float softSymbol, Dibit symbol)
+        {
+            double adjustment = 0;
+
+            if(softSymbol < symbol.getIdealPhase())
+            {
+                if(mBuffer[mBufferPointer] > mBuffer[mBufferPointer + 1])
+                {
+                    adjustment = -SYMBOL_TIMING_ADJUSTMENT;
+                }
+                else
+                {
+                    adjustment = SYMBOL_TIMING_ADJUSTMENT;
+                }
+            }
+            else
+            {
+                if(mBuffer[mBufferPointer] > mBuffer[mBufferPointer + 1])
+                {
+                    adjustment = SYMBOL_TIMING_ADJUSTMENT;
+                }
+                else
+                {
+                    adjustment = -SYMBOL_TIMING_ADJUSTMENT;
+                }
+            }
+
+            if(Math.abs(mSamplePointAdjustment + adjustment) <= mSamplePointAdjustmentMax)
+            {
+//                System.out.println("Timing Adjustment [" + DF2.format(mSamplePointAdjustment) + "] Adjusted: " + DF2.format(adjustment));
+                mSamplePointAdjustment += adjustment;
+                mSamplePoint += adjustment;
+            }
+
+            if(isInitialized())
+            {
+                mBalanceAdjustment += (symbol.getIdealPhase() - softSymbol) * BALANCE_LOOP_GAIN;
+                mBalanceAdjustment = Math.max(mBalanceAdjustment, -BALANCE_MAX_ADJUSTMENT);
+                mBalanceAdjustment = Math.min(mBalanceAdjustment, BALANCE_MAX_ADJUSTMENT);
+                mBalance = mOptimizedBalance + mBalanceAdjustment;
+            }
+        }
+
 
         public Correction optimize(double additionalOffset, float detectionScore)
         {
@@ -1220,6 +1373,7 @@ public class P25P1SoftSymbolProcessor
             int end = (int)Math.ceil(endOffset + mObservedSamplesPerSymbol) + 2;
             float startDelta = (float)(startOffset - start) - 0.5f;
             float adjustment = 0.0f;
+            float maxAdjustment = mEqualizer.isInitialized() ? (halfSPS / 6) : halfSPS;
 
             float[] derivatives = new float[end - start];
             int derivativesPointer = 0;
@@ -1248,7 +1402,7 @@ public class P25P1SoftSymbolProcessor
             float centerScore = score(derivatives, center, halfSPS);
             float rightScore = score(derivatives, right, halfSPS);
 
-            while(increment > 0.02f && Math.abs(adjustment) < halfSPS)
+            while(increment > 0.02f && Math.abs(adjustment) <= maxAdjustment)
             {
                 if(leftScore > centerScore && leftScore > rightScore)
                 {
@@ -1289,14 +1443,6 @@ public class P25P1SoftSymbolProcessor
             {
                 adjustment += increment;
             }
-
-            //        for(int x = 0; x < 24; x++)
-            //        {
-            //            float offset = startDelta + adjustment + (float)(x * mObservedSamplesPerSymbol) + 1; //Plus one for XCALC 1-based indexes
-            //            System.out.println("\tSymbol " + x + " Offset [+1 XCALC]:" + offset);
-            //        }
-            //        System.out.println("Derivatives " + Arrays.toString(derivatives));
-            //        System.out.println("Additional Offset: " + additionalOffset + " Adjustment: " + adjustment + " Start Offset: " + startOffset + " Start Delta: " + startDelta);
 
             adjustment += 0.5f; //Adjust by 1/2 sample to account for samples-to-derivatives conversion.
 

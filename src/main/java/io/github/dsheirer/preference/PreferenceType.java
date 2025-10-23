@@ -37,5 +37,6 @@ public enum PreferenceType
     RADIO_REFERENCE,
     RECORD,
     TALKGROUP_FORMAT,
+    THEME,
     TUNER;
 }

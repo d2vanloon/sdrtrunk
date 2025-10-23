@@ -35,6 +35,7 @@ import io.github.dsheirer.gui.preference.PreferenceEditorType;
 import io.github.dsheirer.gui.preference.UserPreferencesEditor;
 import io.github.dsheirer.gui.preference.ViewUserPreferenceEditorRequest;
 import io.github.dsheirer.gui.preference.calibration.CalibrationDialog;
+import io.github.dsheirer.gui.theme.ThemeService;
 import io.github.dsheirer.gui.viewer.MessageRecordingViewer;
 import io.github.dsheirer.gui.viewer.ViewRecordingViewerRequest;
 import io.github.dsheirer.icon.IconModel;
@@ -85,6 +86,7 @@ public class JavaFxWindowManager extends Application
     private UserPreferences mUserPreferences;
     private UserPreferencesEditor mUserPreferencesEditor;
     private MessageRecordingViewer mMessageRecordingViewer;
+    private ThemeService mThemeService;
 
     private Stage mChannelMapStage;
     private Stage mIconManagerStage;
@@ -135,6 +137,10 @@ public class JavaFxWindowManager extends Application
             //JFXPanel has to be populated on the FX event thread
             Platform.runLater(() -> {
                 Scene scene = new Scene(new StatusBox(resourceMonitor));
+                if(mThemeService != null)
+                {
+                    mThemeService.registerScene(scene);
+                }
                 mStatusPanel.setScene(scene);
             });
         }
@@ -146,6 +152,9 @@ public class JavaFxWindowManager extends Application
     {
         //Register this class to receive events via each method annotated with @Subscribe
         MyEventBus.getGlobalEventBus().register(this);
+
+        //Initialize theme service for managing application theme
+        mThemeService = new ThemeService(mUserPreferences);
 
         //Register JavaFX icon fonts
         IconFontFX.register(jiconfont.icons.font_awesome.FontAwesome.getIconFont());
@@ -207,6 +216,10 @@ public class JavaFxWindowManager extends Application
         {
             createJFXPanel();
             Scene scene = new Scene(getRecordingViewer(), 1100, 800);
+            if(mThemeService != null)
+            {
+                mThemeService.registerScene(scene);
+            }
             mRecordingViewerStage = new Stage();
             mRecordingViewerStage.setTitle("sdrtrunk - Message Recording Viewer (.bits)");
             mRecordingViewerStage.setScene(scene);
@@ -232,6 +245,10 @@ public class JavaFxWindowManager extends Application
         {
             createJFXPanel();
             Scene scene = new Scene(getIconManager(), 500, 500);
+            if(mThemeService != null)
+            {
+                mThemeService.registerScene(scene);
+            }
             mIconManagerStage = new Stage();
             mIconManagerStage.setTitle("sdrtrunk - Icon Manager");
             mIconManagerStage.setScene(scene);
@@ -280,6 +297,10 @@ public class JavaFxWindowManager extends Application
         {
             createJFXPanel();
             Scene scene = new Scene(getJmbeEditor(), 650, 650);
+            if(mThemeService != null)
+            {
+                mThemeService.registerScene(scene);
+            }
             mJmbeEditorStage = new Stage();
             mJmbeEditorStage.setTitle("sdrtrunk - JMBE Library Updater");
             mJmbeEditorStage.setScene(scene);
@@ -321,6 +342,10 @@ public class JavaFxWindowManager extends Application
         {
             createJFXPanel();
             Scene scene = new Scene(getPlaylistEditor(), 1000, 750);
+            if(mThemeService != null)
+            {
+                mThemeService.registerScene(scene);
+            }
             mPlaylistStage = new Stage();
             mPlaylistStage.setTitle("sdrtrunk - Playlist Editor");
             mPlaylistStage.setScene(scene);
@@ -371,6 +396,10 @@ public class JavaFxWindowManager extends Application
         {
             createJFXPanel();
             Scene scene = new Scene(getUserPreferencesEditor(), 900, 500);
+            if(mThemeService != null)
+            {
+                mThemeService.registerScene(scene);
+            }
             mUserPreferencesStage = new Stage();
             mUserPreferencesStage.setTitle("sdrtrunk - User Preferences");
             mUserPreferencesStage.setScene(scene);
@@ -414,6 +443,10 @@ public class JavaFxWindowManager extends Application
         {
             createJFXPanel();
             Scene scene = new Scene(getChannelMapEditor(), 500, 500);
+            if(mThemeService != null)
+            {
+                mThemeService.registerScene(scene);
+            }
             mChannelMapStage = new Stage();
             mChannelMapStage.setTitle("sdrtrunk - Channel Map Editor");
             mChannelMapStage.setScene(scene);

@@ -102,10 +102,8 @@ import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JSeparator;
 import javax.swing.KeyStroke;
-import javax.swing.UIManager;
 import javax.swing.event.MenuEvent;
 import javax.swing.event.MenuListener;
-import javax.swing.plaf.metal.MetalLookAndFeel;
 
 public class SDRTrunk implements Listener<TunerEvent>
 {
@@ -163,20 +161,11 @@ public class SDRTrunk implements Listener<TunerEvent>
 
         mResourceMonitor = new ResourceMonitor(mUserPreferences);
 
-        String operatingSystem = System.getProperty("os.name", "generic").toLowerCase(Locale.ENGLISH);
+        // Initialize theme based on user preference - must happen before GUI components are created
+        initializeTheme();
 
-        if(operatingSystem.contains("mac") || operatingSystem.contains("nux"))
-        {
-            try
-            {
-                UIManager.setLookAndFeel(MetalLookAndFeel.class.getName());
-                LookAndFeelFactory.installJideExtension();
-            }
-            catch(Exception e)
-            {
-                mLog.error("Error trying to set Metal look and feel for OS [" + operatingSystem + "]");
-            }
-        }
+        // Install JIDE extensions for the current theme
+        LookAndFeelFactory.installJideExtension();
 
         ThreadPool.logSettings();
 
@@ -306,6 +295,23 @@ public class SDRTrunk implements Listener<TunerEvent>
                 e.printStackTrace();
             }
         });
+    }
+
+    /**
+     * Initialize application theme based on user preference
+     */
+    private void initializeTheme()
+    {
+        try
+        {
+            boolean isDarkMode = mUserPreferences.getThemePreference().isDarkModeEnabled();
+            io.github.dsheirer.gui.theme.ThemeManager.applyApplicationTheme(isDarkMode);
+            mLog.info("Initialized application with {} theme", isDarkMode ? "dark" : "light");
+        }
+        catch(Exception e)
+        {
+            mLog.error("Failed to initialize application theme", e);
+        }
     }
 
     /**

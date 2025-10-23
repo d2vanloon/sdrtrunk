@@ -36,6 +36,7 @@ import io.github.dsheirer.preference.record.RecordPreference;
 import io.github.dsheirer.preference.source.ChannelMultiFrequencyPreference;
 import io.github.dsheirer.preference.source.TunerPreference;
 import io.github.dsheirer.preference.swing.SwingPreference;
+import io.github.dsheirer.preference.theme.ThemePreference;
 import io.github.dsheirer.sample.Listener;
 
 /**
@@ -68,6 +69,7 @@ public class UserPreferences implements Listener<PreferenceType>
     private RadioReferencePreference mRadioReferencePreference;
     private RecordPreference mRecordPreference;
     private TalkgroupFormatPreference mTalkgroupFormatPreference;
+    private ThemePreference mThemePreference;
     private TunerPreference mTunerPreference;
     private VectorCalibrationPreference mVectorCalibrationPreference;
 
@@ -196,6 +198,13 @@ public class UserPreferences implements Listener<PreferenceType>
         return mTunerPreference;
     }
 
+    /**
+     * Theme preferences (light/dark mode)
+     */
+    public ThemePreference getThemePreference()
+    {
+        return mThemePreference;
+    }
 
     /**
      * Swing window location/size user preferences
@@ -230,6 +239,7 @@ public class UserPreferences implements Listener<PreferenceType>
         mRadioReferencePreference = new RadioReferencePreference(this::receive);
         mRecordPreference = new RecordPreference(this::receive);
         mTalkgroupFormatPreference = new TalkgroupFormatPreference(this::receive);
+        mThemePreference = new ThemePreference(this::receive);
         mTunerPreference = new TunerPreference(this::receive);
         mVectorCalibrationPreference = new VectorCalibrationPreference(this::receive);
     }
